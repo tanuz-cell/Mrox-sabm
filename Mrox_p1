@@ -24,6 +24,10 @@ local FS_SMALL=IS_PC and 10 or (IS_TABLET and 9 or 9)
 local SLIDER_BLOCK_H=32
 local SLIDER_GAP=4
 
+-- ★ 統一カラー
+local BTN_OFF_COLOR=Color3.fromRGB(70,70,80)
+local BTN_ON_COLOR=Color3.fromRGB(0,180,120)
+
 local HAS_FILESYSTEM=(typeof(writefile)=="function" and typeof(readfile)=="function")
 
 local function getConfigPath():string
@@ -73,14 +77,14 @@ screenGui.IgnoreGuiInset=false
 screenGui.Enabled=true
 screenGui.Parent=playerGui
 
--- ★ 全部Active=trueで統一 + ZIndexで前面/背面制御
+-- ★ 背景FrameはActive=false(タッチを子に通す)
 local mainFrame=Instance.new("Frame")
 mainFrame.Name="MainFrame"
 mainFrame.Size=UDim2.new(0,UI_WIDTH,0,UI_HEIGHT)
 mainFrame.Position=UDim2.new(0.5,-UI_WIDTH/2,0.5,-UI_HEIGHT/2)
 mainFrame.BackgroundColor3=Color3.fromRGB(35,35,42)
 mainFrame.BorderSizePixel=0
-mainFrame.Active=true
+mainFrame.Active=false
 mainFrame.ClipsDescendants=true
 mainFrame.Visible=true
 mainFrame.ZIndex=2
@@ -90,6 +94,7 @@ local mainCorner=Instance.new("UICorner")
 mainCorner.CornerRadius=UDim.new(0,8)
 mainCorner.Parent=mainFrame
 
+-- ★ titleBarはActive=true(ドラッグ用)
 local titleBar=Instance.new("Frame")
 titleBar.Name="TitleBar"
 titleBar.Size=UDim2.new(1,0,0,24)
@@ -133,6 +138,7 @@ local minCorner=Instance.new("UICorner")
 minCorner.CornerRadius=UDim.new(0,6)
 minCorner.Parent=minimizeBtn
 
+-- ★ minimizedFrameはActive=true(子のmroxBtnにタッチを通すため)
 local minimizedFrame=Instance.new("Frame")
 minimizedFrame.Size=UDim2.new(0,80,0,32)
 minimizedFrame.Position=UDim2.new(0.5,-40,0.5,-16)
@@ -164,12 +170,13 @@ mroxBtn.Active=true
 mroxBtn.ZIndex=11
 mroxBtn.Parent=minimizedFrame
 
+-- ★ tabBarはActive=false(子ボタンにタッチを通す)
 local tabBar=Instance.new("Frame")
 tabBar.Size=UDim2.new(1,-12,0,22)
 tabBar.Position=UDim2.new(0,6,0,28)
 tabBar.BackgroundColor3=Color3.fromRGB(50,50,58)
 tabBar.BorderSizePixel=0
-tabBar.Active=true
+tabBar.Active=false
 tabBar.ZIndex=3
 tabBar.Parent=mainFrame
 
@@ -177,7 +184,8 @@ local tabBarCorner=Instance.new("UICorner")
 tabBarCorner.CornerRadius=UDim.new(0,5)
 tabBarCorner.Parent=tabBar
 
-local TAB_NAMES={"Teleport","Toggles","Performance"}
+-- ★ Teleport → Steal に改名
+local TAB_NAMES={"Steal","Toggles","Performance"}
 local tabButtons:{[string]:TextButton}={}
 local tabPages:{[string]:Frame}={}
 
@@ -198,20 +206,22 @@ for i,name in ipairs(TAB_NAMES) do
 	tabButtons[name]=btn
 end
 
+-- ★ pageContainerはActive=false
 local pageContainer=Instance.new("Frame")
 pageContainer.Size=UDim2.new(1,-12,1,-76)
 pageContainer.Position=UDim2.new(0,6,0,54)
 pageContainer.BackgroundTransparency=1
-pageContainer.Active=true
+pageContainer.Active=false
 pageContainer.ZIndex=2
 pageContainer.Parent=mainFrame
 
+-- ★ pageもActive=false
 for _,name in ipairs(TAB_NAMES) do
 	local page=Instance.new("Frame")
 	page.Size=UDim2.new(1,0,1,0)
 	page.Position=UDim2.new(0,0,0,0)
 	page.BackgroundTransparency=1
-	page.Active=true
+	page.Active=false
 	page.Visible=false
 	page.ZIndex=2
 	page.Parent=pageContainer
@@ -319,7 +329,8 @@ local GRAB_RADIUS_MIN=5
 local GRAB_RADIUS_MAX=100
 local FORWARD_TP_DISTANCE=30
 
-local tpPage=tabPages["Teleport"]
+-- ★ Steal タブ(旧Teleport)
+local stealPage=tabPages["Steal"]
 local modeLabel=Instance.new("TextLabel")
 modeLabel.Size=UDim2.new(0,32,0,22)
 modeLabel.Position=UDim2.new(0,0,0,0)
@@ -331,42 +342,47 @@ modeLabel.TextSize=FS_SMALL
 modeLabel.TextXAlignment=Enum.TextXAlignment.Left
 modeLabel.Active=false
 modeLabel.ZIndex=4
-modeLabel.Parent=tpPage
+modeLabel.Parent=stealPage
 
 local MODE_BTN_GAP=4
 local MODE_BTN_X0=34
 local MODE_BTN_W=math.floor((BW-MODE_BTN_X0-MODE_BTN_GAP)/2)
-local tweenBtn=makeButton(tpPage,"Tween",MODE_BTN_X0,0,MODE_BTN_W,22,Color3.fromRGB(0,180,120))
+local tweenBtn=makeButton(stealPage,"Tween",MODE_BTN_X0,0,MODE_BTN_W,22,BTN_ON_COLOR)
 tweenBtn.ZIndex=6
-local instantBtn=makeButton(tpPage,"Instant",MODE_BTN_X0+MODE_BTN_W+MODE_BTN_GAP,0,MODE_BTN_W,22,Color3.fromRGB(120,120,130))
+local instantBtn=makeButton(stealPage,"Instant",MODE_BTN_X0+MODE_BTN_W+MODE_BTN_GAP,0,MODE_BTN_W,22,BTN_OFF_COLOR)
 instantBtn.ZIndex=6
 
-local tweenSliderY=28
-local tweenSlider=makeSlider(tpPage,tweenSliderY,("Tween Speed: %d"):format(SAVED_CONFIG.currentSpeed or 200),SAVED_CONFIG.currentSpeed or 200)
+-- ★ Auto Return をStealタブに配置
+local autoReturnBtn=makeButton(stealPage,"Auto Return: OFF",0,28,BW,BH,BTN_OFF_COLOR)
+autoReturnBtn.ZIndex=5
 
--- Toggles: Auto Return復活
+-- ★ Tween Speed スライダー
+local tweenSliderY=28+BH+8
+local tweenSlider=makeSlider(stealPage,tweenSliderY,("Tween Speed: %d"):format(SAVED_CONFIG.currentSpeed or 200),SAVED_CONFIG.currentSpeed or 200)
+
+-- ★ Toggles タブ(Auto Return削除 → 4ボタンに)
 local togglePage=tabPages["Toggles"]
 local TOGGLE_TOP=2
 local TOGGLE_STEP=BH+GAP
-local togglesCount=5
-local noclipBtn=makeButton(togglePage,"Noclip: OFF",0,TOGGLE_TOP+TOGGLE_STEP*0,BW,BH,Color3.fromRGB(70,70,80))
-local infiniteJumpBtn=makeButton(togglePage,"Inf Jump: OFF",0,TOGGLE_TOP+TOGGLE_STEP*1,BW,BH,Color3.fromRGB(70,70,80))
-local noGravityBtn=makeButton(togglePage,"No Gravity: OFF",0,TOGGLE_TOP+TOGGLE_STEP*2,BW,BH,Color3.fromRGB(70,70,80))
-local autoGrabBtn=makeButton(togglePage,"Auto Grab: OFF",0,TOGGLE_TOP+TOGGLE_STEP*3,BW,BH,Color3.fromRGB(70,70,80))
-local autoReturnBtn=makeButton(togglePage,"Auto Return: OFF",0,TOGGLE_TOP+TOGGLE_STEP*4,BW,BH,Color3.fromRGB(70,70,80))
+local togglesCount=4
+local noclipBtn=makeButton(togglePage,"Noclip: OFF",0,TOGGLE_TOP+TOGGLE_STEP*0,BW,BH,BTN_OFF_COLOR)
+local infiniteJumpBtn=makeButton(togglePage,"Inf Jump: OFF",0,TOGGLE_TOP+TOGGLE_STEP*1,BW,BH,BTN_OFF_COLOR)
+local noGravityBtn=makeButton(togglePage,"No Gravity: OFF",0,TOGGLE_TOP+TOGGLE_STEP*2,BW,BH,BTN_OFF_COLOR)
+local autoGrabBtn=makeButton(togglePage,"Auto Grab: OFF",0,TOGGLE_TOP+TOGGLE_STEP*3,BW,BH,BTN_OFF_COLOR)
 local afterTogglesY=TOGGLE_TOP+TOGGLE_STEP*togglesCount+8
 local wsSlider=makeSlider(togglePage,afterTogglesY,("WalkSpeed: %d"):format(SAVED_CONFIG.currentWalkSpeed or 30),SAVED_CONFIG.currentWalkSpeed or 30)
 local grabRadiusSliderY=afterTogglesY+SLIDER_BLOCK_H+SLIDER_GAP
 local grabRadiusSlider=makeSlider(togglePage,grabRadiusSliderY,("Grab Radius: %d"):format(SAVED_CONFIG.currentGrabRadius or 20),SAVED_CONFIG.currentGrabRadius or 20)
 local bottomButtonsY=grabRadiusSliderY+SLIDER_BLOCK_H+6
-local openGrabWindowBtn=makeButton(togglePage,"Open Grab Window",0,bottomButtonsY,BW,BH,Color3.fromRGB(150,90,200))
-local resetConfigBtn=makeButton(togglePage,"Reset Config",0,bottomButtonsY+BH+GAP,BW,BH,Color3.fromRGB(200,60,60))
+local openGrabWindowBtn=makeButton(togglePage,"Open Grab Window",0,bottomButtonsY,BW,BH,BTN_OFF_COLOR)
+local resetConfigBtn=makeButton(togglePage,"Reset Config",0,bottomButtonsY+BH+GAP,BW,BH,BTN_OFF_COLOR)
 
+-- ★ Performance タブ
 local perfPage=tabPages["Performance"]
 local PERF_TOP=2
 local PERF_STEP=BH+GAP
-local optimizerBtn=makeButton(perfPage,"Optimizer: OFF",0,PERF_TOP+PERF_STEP*0,BW,BH,Color3.fromRGB(70,70,80))
-local unwalkBtn=makeButton(perfPage,"UnWalk: OFF",0,PERF_TOP+PERF_STEP*1,BW,BH,Color3.fromRGB(70,70,80))
+local optimizerBtn=makeButton(perfPage,"Optimizer: OFF",0,PERF_TOP+PERF_STEP*0,BW,BH,BTN_OFF_COLOR)
+local unwalkBtn=makeButton(perfPage,"UnWalk: OFF",0,PERF_TOP+PERF_STEP*1,BW,BH,BTN_OFF_COLOR)
 local perfNote=Instance.new("TextLabel")
 perfNote.Size=UDim2.new(1,0,0,30)
 perfNote.Position=UDim2.new(0,0,0,PERF_TOP+PERF_STEP*2+6)
@@ -382,12 +398,13 @@ perfNote.Active=false
 perfNote.ZIndex=5
 perfNote.Parent=perfPage
 
+-- ★ grabWindowはActive=false(子ボタンにタッチを通す)
 local grabWindow=Instance.new("Frame")
 grabWindow.Size=UDim2.new(0,230,0,320)
 grabWindow.Position=UDim2.new(0.5,-350,0.5,-160)
 grabWindow.BackgroundColor3=Color3.fromRGB(35,35,42)
 grabWindow.BorderSizePixel=0
-grabWindow.Active=true
+grabWindow.Active=false
 grabWindow.ClipsDescendants=true
 grabWindow.Visible=false
 grabWindow.ZIndex=20
@@ -455,8 +472,8 @@ grabModeTitle.Active=false
 grabModeTitle.ZIndex=22
 grabModeTitle.Parent=grabWindow
 
-local grabModeAllBtn=makeButton(grabWindow,"All",6,48,105,26,Color3.fromRGB(0,180,120))
-local grabModeTargetBtn=makeButton(grabWindow,"Target",117,48,105,26,Color3.fromRGB(70,70,80))
+local grabModeAllBtn=makeButton(grabWindow,"All",6,48,105,26,BTN_ON_COLOR)
+local grabModeTargetBtn=makeButton(grabWindow,"Target",117,48,105,26,BTN_OFF_COLOR)
 
 local targetDisplayLabel=Instance.new("TextLabel")
 targetDisplayLabel.Size=UDim2.new(1,-12,0,22)
@@ -475,8 +492,8 @@ local targetDisplayCorner=Instance.new("UICorner")
 targetDisplayCorner.CornerRadius=UDim.new(0,5)
 targetDisplayCorner.Parent=targetDisplayLabel
 
-local scanTargetsBtn=makeButton(grabWindow,"Scan",6,108,105,26,Color3.fromRGB(0,120,200))
-local clearTargetBtn=makeButton(grabWindow,"Clear",117,108,105,26,Color3.fromRGB(70,70,80))
+local scanTargetsBtn=makeButton(grabWindow,"Scan",6,108,105,26,BTN_OFF_COLOR)
+local clearTargetBtn=makeButton(grabWindow,"Clear",117,108,105,26,BTN_OFF_COLOR)
 
 local targetListFrame=Instance.new("ScrollingFrame")
 targetListFrame.Size=UDim2.new(1,-12,1,-146)
@@ -518,6 +535,7 @@ local MOVEMENT_TITLE_H=18
 local movementPanelH=MOVEMENT_TITLE_H+MOVEMENT_PAD*4+MOVEMENT_BTN_H*3
 local movementPanelW=MOVEMENT_BTN_W+MOVEMENT_PAD*2
 
+-- ★ movementPanelはActive=false(子ボタンにタッチを通す)
 local movementPanel=Instance.new("Frame")
 movementPanel.Name="MovementPanel"
 movementPanel.Size=UDim2.new(0,movementPanelW,0,movementPanelH)
@@ -525,7 +543,7 @@ movementPanel.Position=UDim2.new(1,-movementPanelW-10,0.5,-movementPanelH/2)
 movementPanel.BackgroundColor3=Color3.fromRGB(25,25,30)
 movementPanel.BackgroundTransparency=0.25
 movementPanel.BorderSizePixel=0
-movementPanel.Active=true
+movementPanel.Active=false
 movementPanel.ZIndex=50
 movementPanel.Parent=screenGui
 
@@ -553,13 +571,13 @@ movementTitle.ZIndex=51
 movementTitle.Parent=movementPanel
 
 local movementBtnY0=MOVEMENT_TITLE_H+MOVEMENT_PAD
-local teleportBtn=makeButton(movementPanel,"Instant Steal",MOVEMENT_PAD,movementBtnY0,MOVEMENT_BTN_W,MOVEMENT_BTN_H,Color3.fromRGB(0,140,220))
+local teleportBtn=makeButton(movementPanel,"Instant Steal",MOVEMENT_PAD,movementBtnY0,MOVEMENT_BTN_W,MOVEMENT_BTN_H,BTN_OFF_COLOR)
 teleportBtn.ZIndex=52
 teleportBtn.TextSize=FS_SMALL
-local forwardTPBtn=makeButton(movementPanel,"Forward TP",MOVEMENT_PAD,movementBtnY0+MOVEMENT_BTN_H+MOVEMENT_PAD,MOVEMENT_BTN_W,MOVEMENT_BTN_H,Color3.fromRGB(0,120,200))
+local forwardTPBtn=makeButton(movementPanel,"Forward TP",MOVEMENT_PAD,movementBtnY0+MOVEMENT_BTN_H+MOVEMENT_PAD,MOVEMENT_BTN_W,MOVEMENT_BTN_H,BTN_OFF_COLOR)
 forwardTPBtn.ZIndex=52
 forwardTPBtn.TextSize=FS_SMALL
-local instantResetBtn=makeButton(movementPanel,"Instant Reset",MOVEMENT_PAD,movementBtnY0+(MOVEMENT_BTN_H+MOVEMENT_PAD)*2,MOVEMENT_BTN_W,MOVEMENT_BTN_H,Color3.fromRGB(200,60,60))
+local instantResetBtn=makeButton(movementPanel,"Instant Reset",MOVEMENT_PAD,movementBtnY0+(MOVEMENT_BTN_H+MOVEMENT_PAD)*2,MOVEMENT_BTN_W,MOVEMENT_BTN_H,BTN_OFF_COLOR)
 instantResetBtn.ZIndex=52
 instantResetBtn.TextSize=FS_SMALL
 
@@ -599,6 +617,8 @@ M.FS=FS
 M.FS_SMALL=FS_SMALL
 M.SLIDER_BLOCK_H=SLIDER_BLOCK_H
 M.SLIDER_GAP=SLIDER_GAP
+M.BTN_OFF_COLOR=BTN_OFF_COLOR
+M.BTN_ON_COLOR=BTN_ON_COLOR
 M.HAS_FILESYSTEM=HAS_FILESYSTEM
 M.getConfigPath=getConfigPath
 M.DEFAULT_CONFIG=DEFAULT_CONFIG
@@ -612,7 +632,7 @@ M.minimizeBtn=minimizeBtn
 M.grabWindow=grabWindow
 M.grabTitleBar=grabTitleBar
 M.grabCloseBtn=grabCloseBtn
-M.tpPage=tpPage
+M.stealPage=stealPage
 M.togglePage=togglePage
 M.perfPage=perfPage
 M.tweenBtn=tweenBtn
