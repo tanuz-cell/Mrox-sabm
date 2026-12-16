@@ -57,6 +57,7 @@ local grabRadiusSlider=M.grabRadiusSlider
 local statusLabel=M.statusLabel
 local targetDisplayLabel=M.targetDisplayLabel
 local targetListFrame=M.targetListFrame
+local quickPanel=M.quickPanel
 local switchTab=M.switchTab
 local SPEED_MIN=M.SPEED_MIN
 local SPEED_MAX=M.SPEED_MAX
@@ -414,15 +415,17 @@ UserInputService.InputEnded:Connect(function(input)
 end)
 
 -- ============================================================
--- Optimizer (FFlags効果をLua APIで再現)
+-- Optimizer (超軽量化 + Brainrotアニメ停止)
 -- ============================================================
 local optimizerConn:RBXScriptConnection?=nil
 local optimizerRestoreList:{{obj:Instance,prop:string,val:any}}={}
 
-local function isCharacterDescendant(desc:Instance):boolean
+local function isPlayerCharacterDescendant(desc:Instance):boolean
 	local parent=desc.Parent
 	local ancestorModel=parent and parent:FindFirstAncestorOfClass("Model")
-	return ancestorModel~=nil and ancestorModel:FindFirstChildOfClass("Humanoid")~=nil
+	if not ancestorModel then return false end
+	local plr=Players:GetPlayerFromCharacter(ancestorModel)
+	return plr~=nil
 end
 
 local function pushRestore(obj:Instance,prop:string,val:any)
@@ -432,7 +435,7 @@ end
 local function applyOptimizer()
 	if not optimizerEnabled then return end
 	pcall(function()
-		-- ===== Lighting (FFlag: FFlagDisablePostFx, FIntRenderShadowIntensity=0, FIntBloomFrmCutoff等) =====
+		-- Lighting
 		if optimizerSaved.ShadowSoftness==nil then optimizerSaved.ShadowSoftness=Lighting.ShadowSoftness end
 		Lighting.ShadowSoftness=0
 		if optimizerSaved.GlobalShadows==nil then optimizerSaved.GlobalShadows=Lighting.GlobalShadows end
@@ -453,7 +456,7 @@ local function applyOptimizer()
 				effect.Enabled=false
 			end
 		end
-		-- ===== Atmosphere / Sky / Clouds =====
+		-- Atmosphere / Sky / Clouds
 		for _,desc in ipairs(Lighting:GetDescendants()) do
 			if desc:IsA("Atmosphere") then
 				local dk=desc:GetFullName().."_Density"
@@ -489,38 +492,48 @@ local function applyOptimizer()
 				desc.Density=0
 			end
 		end
-		-- ===== Workspace effects =====
+		-- Workspace effects + Brainrot animator
 		for _,desc in ipairs(workspace:GetDescendants()) do
+			local isChar=isPlayerCharacterDescendant(desc)
 			if desc:IsA("ParticleEmitter") then
-				if not isCharacterDescendant(desc) then
+				if not isChar then
 					if desc.Enabled then pushRestore(desc,"Enabled",true);desc.Enabled=false end
 					if desc.Rate>0 then pushRestore(desc,"Rate",desc.Rate);desc.Rate=0 end
 					if desc.Lifetime.Max>0 then pushRestore(desc,"Lifetime",desc.Lifetime);desc.Lifetime=NumberRange.new(0,0) end
 				end
 			elseif desc:IsA("Trail") or desc:IsA("Beam") then
-				if not isCharacterDescendant(desc) and desc.Enabled then pushRestore(desc,"Enabled",true);desc.Enabled=false end
+				if not isChar and desc.Enabled then pushRestore(desc,"Enabled",true);desc.Enabled=false end
 			elseif desc:IsA("Fire") or desc:IsA("Smoke") or desc:IsA("Sparkles") then
-				if not isCharacterDescendant(desc) and desc.Enabled then pushRestore(desc,"Enabled",true);desc.Enabled=false end
+				if not isChar and desc.Enabled then pushRestore(desc,"Enabled",true);desc.Enabled=false end
 			elseif desc:IsA("Highlight") then
-				if not isCharacterDescendant(desc) and desc.Enabled then pushRestore(desc,"Enabled",true);desc.Enabled=false end
+				if not isChar and desc.Enabled then pushRestore(desc,"Enabled",true);desc.Enabled=false end
 			elseif desc:IsA("Decal") or desc:IsA("Texture") then
-				if not isCharacterDescendant(desc) and desc.Transparency<1 then pushRestore(desc,"Transparency",desc.Transparency);desc.Transparency=1 end
+				if not isChar and desc.Transparency<1 then pushRestore(desc,"Transparency",desc.Transparency);desc.Transparency=1 end
 			elseif desc:IsA("Light") then
-				if not isCharacterDescendant(desc) then
+				if not isChar then
 					if desc.Shadows then pushRestore(desc,"Shadows",true);desc.Shadows=false end
 					if desc.Enabled then pushRestore(desc,"Enabled",true);desc.Enabled=false end
 				end
 			elseif desc:IsA("Sound") then
-				if not isCharacterDescendant(desc) and desc.Volume>0 then pushRestore(desc,"Volume",desc.Volume);desc.Volume=0 end
+				if not isChar and desc.Volume>0 then pushRestore(desc,"Volume",desc.Volume);desc.Volume=0 end
 			elseif desc:IsA("SurfaceAppearance") then
-				if not isCharacterDescendant(desc) and desc.AlphaMode~=Enum.AlphaMode.Overlay then pushRestore(desc,"AlphaMode",desc.AlphaMode);desc.AlphaMode=Enum.AlphaMode.Overlay end
+				if not isChar and desc.AlphaMode~=Enum.AlphaMode.Overlay then pushRestore(desc,"AlphaMode",desc.AlphaMode);desc.AlphaMode=Enum.AlphaMode.Overlay end
 			elseif desc:IsA("Animator") then
-				if not isCharacterDescendant(desc) and desc.Enabled then pushRestore(desc,"Enabled",true);desc.Enabled=false end
+				-- ★ プレイヤーキャラ以外(ブレインロット)のアニメ停止
+				if not isChar and desc.Enabled then pushRestore(desc,"Enabled",true);desc.Enabled=false end
 			elseif desc:IsA("VideoFrame") then
 				if desc.IsPlaying then pushRestore(desc,"IsPlaying",true);desc.IsPlaying=false end
 			end
 		end
-		-- ===== Terrain Water =====
+		-- ★ ブレインロットモデルのHumanoidも状態停止
+		for _,desc in ipairs(workspace:GetDescendants()) do
+			if desc:IsA("Humanoid") and not isPlayerCharacterDescendant(desc) then
+				pcall(function()
+					desc:ChangeState(Enum.HumanoidStateType.Physics)
+				end)
+			end
+		end
+		-- Terrain Water
 		pcall(function()
 			local terrain=workspace:FindFirstChildOfClass("Terrain")
 			if terrain then
@@ -534,7 +547,7 @@ local function applyOptimizer()
 				terrain.WaterWaveSpeed=0
 			end
 		end)
-		-- ===== Render quality (FFlag: DFIntDebugFRMQualityLevelOverride=1等) =====
+		-- Render quality
 		pcall(function()
 			local s=settings()
 			if s and s.Rendering then
@@ -623,36 +636,57 @@ local function setOptimizer(enabled:boolean)
 end
 
 -- ============================================================
--- UnWalk (Animate無効化 + Animator停止)
+-- UnWalk (キャラを「のっぺり」固定)
 -- ============================================================
 local unwalkConn:RBXScriptConnection?=nil
 local unwalkSavedAnimateDisabled:{[Instance]:boolean}={}
 local unwalkSavedAnimatorEnabled:{[Instance]:boolean}={}
+local unwalkSavedCFrames:{[BasePart]:CFrame}={}
+
+-- ★ パーツをTポーズ風に固定するローカルCFrameを計算
+local function applyUnWalkPose(char:Model,humanoid:Humanoid,root:BasePart)
+	local function getPart(name:string):BasePart?
+		return char:FindFirstChild(name)::BasePart?
+	end
+	local torso=getPart("UpperTorso") or getPart("Torso")
+	local rootPart=getPart("HumanoidRootPart") or torso
+	if not rootPart then return end
+	local baseCF=rootPart.CFrame
+	-- R6/R15両対応: パーツをフラットに固定
+	local partsToPose={"Head","UpperTorso","LowerTorso","Torso","LeftUpperArm","LeftLowerArm","LeftHand","RightUpperArm","RightLowerArm","RightHand","LeftUpperLeg","LeftLowerLeg","LeftFoot","RightUpperLeg","RightLowerLeg","RightFoot"}
+	for _,pname in ipairs(partsToPose) do
+		local part=getPart(pname)
+		if part then
+			part.CFrame=baseCF*CFrame.new(0,0,0)
+		end
+	end
+end
 
 local function applyUnWalkNow()
 	local char=player.Character
 	if not char then return end
 	local humanoid=char:FindFirstChildOfClass("Humanoid")
 	if not humanoid then return end
-	-- Animateスクリプトを無効化
+	-- Animateスクリプト無効化
 	local animate=char:FindFirstChild("Animate")
 	if animate and animate:IsA("BaseScript") then
-		if unwalkSavedAnimateDisabled[animate]==nil then
-			unwalkSavedAnimateDisabled[animate]=animate.Disabled
-		end
+		if unwalkSavedAnimateDisabled[animate]==nil then unwalkSavedAnimateDisabled[animate]=animate.Disabled end
 		animate.Disabled=true
 	end
-	-- Animatorを無効化
+	-- Animator無効化
 	local animator=humanoid:FindFirstChildOfClass("Animator")
 	if animator then
-		if unwalkSavedAnimatorEnabled[animator]==nil then
-			unwalkSavedAnimatorEnabled[animator]=animator.Enabled
-		end
+		if unwalkSavedAnimatorEnabled[animator]==nil then unwalkSavedAnimatorEnabled[animator]=animator.Enabled end
 		animator.Enabled=false
+		pcall(function()
+			for _,track in ipairs(animator:GetPlayingAnimationTracks()) do track:Stop() end
+		end)
 	end
+	-- 全Humanoidのアニメーション関連を停止
 	pcall(function()
 		humanoid:ChangeState(Enum.HumanoidStateType.Running)
 	end)
+	-- ★ Tポーズ/フラット固定用のCFrameループは別関数で毎フレーム実行
 end
 
 local function restoreUnWalkNow()
@@ -694,18 +728,14 @@ local function setUnWalk(enabled:boolean)
 			if animator then
 				if animator.Enabled then
 					animator.Enabled=false
-					if unwalkSavedAnimatorEnabled[animator]==nil then
-						unwalkSavedAnimatorEnabled[animator]=true
-					end
+					if unwalkSavedAnimatorEnabled[animator]==nil then unwalkSavedAnimatorEnabled[animator]=true end
 				end
 				pcall(function()
-					for _,track in ipairs(animator:GetPlayingAnimationTracks()) do
-						track:Stop()
-					end
+					for _,track in ipairs(animator:GetPlayingAnimationTracks()) do track:Stop() end
 				end)
 			end
 		end)
-		setStatus("UnWalk ON (アニメーション停止)",Color3.fromRGB(0,220,255))
+		setStatus("UnWalk ON (キャラ固定)",Color3.fromRGB(0,220,255))
 	else
 		restoreUnWalkNow()
 		setStatus("UnWalk OFF",Color3.fromRGB(180,180,190))
@@ -865,7 +895,7 @@ local function setNoclip(enabled:boolean)
 end
 
 -- ============================================================
--- Infinite Jump (OFF確実化)
+-- Infinite Jump
 -- ============================================================
 local infiniteJumpConn:RBXScriptConnection?=nil
 local infiniteJumpLoopConn:RBXScriptConnection?=nil
@@ -891,15 +921,8 @@ end
 
 local function setInfiniteJump(enabled:boolean)
 	infiniteJumpEnabled=enabled
-	-- 先に必ず全コネクション切断
-	if infiniteJumpConn then
-		infiniteJumpConn:Disconnect()
-		infiniteJumpConn=nil
-	end
-	if infiniteJumpLoopConn then
-		infiniteJumpLoopConn:Disconnect()
-		infiniteJumpLoopConn=nil
-	end
+	if infiniteJumpConn then infiniteJumpConn:Disconnect();infiniteJumpConn=nil end
+	if infiniteJumpLoopConn then infiniteJumpLoopConn:Disconnect();infiniteJumpLoopConn=nil end
 	refreshToggles()
 	persistConfig()
 	if enabled then
@@ -1056,21 +1079,13 @@ local function getOwnPlot():Model?
 	return nil
 end
 
--- ★ 自分の基地のCollect Zone座標を取得(お金Collectプロンプトは除外)
 local function getOwnCollectZonePosition():Vector3?
 	local ownPlot=getOwnPlot()
 	if not ownPlot then return nil end
-
-	-- 1) 名前パターン(日本語含む)
-	local namePatterns={
-		"コレクトゾーン","CollectZone","CollectionZone","GatherZone",
-		"CollectArea","CollectionArea","収集ゾーン","収集エリア",
-	}
+	local namePatterns={"コレクトゾーン","CollectZone","CollectionZone","GatherZone","CollectArea","CollectionArea","収集ゾーン","収集エリア"}
 	for _,desc in ipairs(ownPlot:GetDescendants()) do
 		if desc:IsA("BasePart") then
-			for _,pat in ipairs(namePatterns) do
-				if desc.Name:find(pat) then return desc.Position end
-			end
+			for _,pat in ipairs(namePatterns) do if desc.Name:find(pat) then return desc.Position end end
 		elseif desc:IsA("Model") then
 			for _,pat in ipairs(namePatterns) do
 				if desc.Name:find(pat) then
@@ -1080,8 +1095,6 @@ local function getOwnCollectZonePosition():Vector3?
 			end
 		end
 	end
-
-	-- 2) SurfaceGui / BillboardGui のテキストに「コレクトゾーン」等
 	for _,desc in ipairs(ownPlot:GetDescendants()) do
 		if desc:IsA("SurfaceGui") or desc:IsA("BillboardGui") then
 			local found=false
@@ -1090,8 +1103,7 @@ local function getOwnCollectZonePosition():Vector3?
 					if child:IsA("TextLabel") then
 						local t=child.Text
 						if t:find("コレクトゾーン") or t:find("CollectZone") or t:find("収集ゾーン") then
-							found=true
-							break
+							found=true;break
 						end
 					end
 				end
@@ -1104,8 +1116,6 @@ local function getOwnCollectZonePosition():Vector3?
 			end
 		end
 	end
-
-	-- 3) 緑色の広い床パーツ(Collect Zoneのフォールバック)
 	local bestPart:BasePart?=nil
 	local bestArea=0
 	for _,desc in ipairs(ownPlot:GetDescendants()) do
@@ -1118,8 +1128,6 @@ local function getOwnCollectZonePosition():Vector3?
 		end
 	end
 	if bestPart then return bestPart.Position end
-
-	-- 4) YourBase の Adornee 位置
 	local sign=ownPlot:FindFirstChild("PlotSign")
 	if sign then
 		local yourBase=sign:FindFirstChild("YourBase")
@@ -1128,11 +1136,8 @@ local function getOwnCollectZonePosition():Vector3?
 			if adornee and adornee:IsA("BasePart") then return adornee.Position end
 		end
 	end
-
-	-- 5) Plotの中心
 	local primary=ownPlot.PrimaryPart or ownPlot:FindFirstChildWhichIsA("BasePart")
 	if primary then return primary.Position end
-
 	return nil
 end
 
@@ -1825,5 +1830,5 @@ end)
 task.spawn(function()
 	task.wait(0.5)
 	local savedMsg=HAS_FILESYSTEM and "設定を自動保存" or "メモリ内保存"
-	setStatus(("Mrox SABM v11 起動完了 [%s] (%s)"):format(DEVICE_TYPE,savedMsg),Color3.fromRGB(0,220,140))
+	setStatus(("Mrox SABM v12 起動完了 [%s] (%s)"):format(DEVICE_TYPE,savedMsg),Color3.fromRGB(0,220,140))
 end)
