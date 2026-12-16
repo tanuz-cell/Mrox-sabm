@@ -64,12 +64,22 @@ end
 
 local SAVED_CONFIG=mergeConfig(loadConfig())
 
+-- ============================================================
+-- セーフエリア対応(モバイルのノッチ/ホームバー回避)
+-- ============================================================
+local guiInsetTop=0
+local guiInsetBottom=0
+pcall(function()
+	local topLeft=playerGui:GetGuiInset()
+	guiInsetTop=topLeft.Y
+end)
+
 local screenGui=Instance.new("ScreenGui")
 screenGui.Name="MroxSABMScript"
 screenGui.ResetOnSpawn=false
 screenGui.ZIndexBehavior=Enum.ZIndexBehavior.Sibling
 screenGui.DisplayOrder=999
-screenGui.IgnoreGuiInset=true
+screenGui.IgnoreGuiInset=false  -- ★ セーフエリアを尊重
 screenGui.Enabled=true
 screenGui.Parent=playerGui
 
@@ -79,8 +89,10 @@ mainFrame.Size=UDim2.new(0,UI_WIDTH,0,UI_HEIGHT)
 mainFrame.Position=UDim2.new(0.5,-UI_WIDTH/2,0.5,-UI_HEIGHT/2)
 mainFrame.BackgroundColor3=Color3.fromRGB(35,35,42)
 mainFrame.BorderSizePixel=0
-mainFrame.Active=true
+mainFrame.Active=false  -- ★ 背後のUIにタッチを通す
+mainFrame.ClipsDescendants=false
 mainFrame.Visible=true
+mainFrame.ZIndex=2
 mainFrame.Parent=screenGui
 
 local mainCorner=Instance.new("UICorner")
@@ -88,9 +100,12 @@ mainCorner.CornerRadius=UDim.new(0,8)
 mainCorner.Parent=mainFrame
 
 local titleBar=Instance.new("Frame")
+titleBar.Name="TitleBar"  -- ★ 追加: p2から名前で取得
 titleBar.Size=UDim2.new(1,0,0,24)
 titleBar.BackgroundColor3=Color3.fromRGB(0,140,220)
 titleBar.BorderSizePixel=0
+titleBar.Active=true  -- ★ ドラッグ用にActive
+titleBar.ZIndex=3
 titleBar.Parent=mainFrame
 
 local titleCorner=Instance.new("UICorner")
@@ -106,6 +121,7 @@ titleLabel.TextColor3=Color3.new(1,1,1)
 titleLabel.TextXAlignment=Enum.TextXAlignment.Left
 titleLabel.Font=Enum.Font.GothamBold
 titleLabel.TextSize=IS_MOBILE and 10 or 12
+titleLabel.ZIndex=4
 titleLabel.Parent=titleBar
 
 local minimizeBtn=Instance.new("TextButton")
@@ -117,6 +133,7 @@ minimizeBtn.Text="−"
 minimizeBtn.TextColor3=Color3.new(1,1,1)
 minimizeBtn.Font=Enum.Font.GothamBold
 minimizeBtn.TextSize=14
+minimizeBtn.ZIndex=5
 minimizeBtn.Parent=titleBar
 
 local minCorner=Instance.new("UICorner")
@@ -128,8 +145,9 @@ minimizedFrame.Size=UDim2.new(0,80,0,32)
 minimizedFrame.Position=UDim2.new(0.5,-40,0.5,-16)
 minimizedFrame.BackgroundColor3=Color3.fromRGB(0,140,220)
 minimizedFrame.BorderSizePixel=0
-minimizedFrame.Active=true
+minimizedFrame.Active=false  -- ★ 子ボタンにタッチを通す
 minimizedFrame.Visible=false
+minimizedFrame.ZIndex=10
 minimizedFrame.Parent=screenGui
 
 local minFrameCorner=Instance.new("UICorner")
@@ -149,6 +167,7 @@ mroxBtn.Text="Mrox"
 mroxBtn.TextColor3=Color3.new(1,1,1)
 mroxBtn.Font=Enum.Font.GothamBold
 mroxBtn.TextSize=13
+mroxBtn.ZIndex=11
 mroxBtn.Parent=minimizedFrame
 
 local tabBar=Instance.new("Frame")
@@ -156,6 +175,8 @@ tabBar.Size=UDim2.new(1,-12,0,22)
 tabBar.Position=UDim2.new(0,6,0,28)
 tabBar.BackgroundColor3=Color3.fromRGB(50,50,58)
 tabBar.BorderSizePixel=0
+tabBar.Active=false  -- ★ 子ボタンにタッチを通す
+tabBar.ZIndex=3
 tabBar.Parent=mainFrame
 
 local tabBarCorner=Instance.new("UICorner")
@@ -177,6 +198,7 @@ for i,name in ipairs(TAB_NAMES) do
 	btn.TextColor3=Color3.fromRGB(200,200,210)
 	btn.Font=Enum.Font.GothamBold
 	btn.TextSize=IS_MOBILE and 10 or 11
+	btn.ZIndex=4
 	btn.Parent=tabBar
 	tabButtons[name]=btn
 end
@@ -185,6 +207,8 @@ local pageContainer=Instance.new("Frame")
 pageContainer.Size=UDim2.new(1,-12,1,-76)
 pageContainer.Position=UDim2.new(0,6,0,54)
 pageContainer.BackgroundTransparency=1
+pageContainer.Active=false  -- ★ 子ボタンにタッチを通す
+pageContainer.ZIndex=2
 pageContainer.Parent=mainFrame
 
 for _,name in ipairs(TAB_NAMES) do
@@ -192,7 +216,9 @@ for _,name in ipairs(TAB_NAMES) do
 	page.Size=UDim2.new(1,0,1,0)
 	page.Position=UDim2.new(0,0,0,0)
 	page.BackgroundTransparency=1
+	page.Active=false  -- ★ 子ボタンにタッチを通す
 	page.Visible=false
+	page.ZIndex=2
 	page.Parent=pageContainer
 	tabPages[name]=page
 end
@@ -221,6 +247,7 @@ local function makeButton(parent:Instance,text:string,x:number,y:number,width:nu
 	b.Font=Enum.Font.GothamBold
 	b.TextSize=FS
 	b.AutoButtonColor=true
+	b.ZIndex=5  -- ★ 親Frameより前面
 	b.Parent=parent
 	local c=Instance.new("UICorner")
 	c.CornerRadius=UDim.new(0,5)
@@ -238,6 +265,7 @@ local function makeSlider(parent:Instance,y:number,titleText:string,currentValue
 	title.Font=Enum.Font.Gotham
 	title.TextSize=FS_SMALL
 	title.TextXAlignment=Enum.TextXAlignment.Left
+	title.ZIndex=5
 	title.Parent=parent
 	local valLabel=Instance.new("TextLabel")
 	valLabel.Size=UDim2.new(0,50,0,14)
@@ -248,12 +276,15 @@ local function makeSlider(parent:Instance,y:number,titleText:string,currentValue
 	valLabel.Font=Enum.Font.GothamBold
 	valLabel.TextSize=FS_SMALL
 	valLabel.TextXAlignment=Enum.TextXAlignment.Right
+	valLabel.ZIndex=5
 	valLabel.Parent=parent
 	local bar=Instance.new("Frame")
 	bar.Size=UDim2.new(1,0,0,5)
 	bar.Position=UDim2.new(0,0,0,y+17)
 	bar.BackgroundColor3=Color3.fromRGB(60,60,68)
 	bar.BorderSizePixel=0
+	bar.Active=true  -- ★ スライダー入力を取る
+	bar.ZIndex=5
 	bar.Parent=parent
 	local bc=Instance.new("UICorner")
 	bc.CornerRadius=UDim.new(1,0)
@@ -262,6 +293,8 @@ local function makeSlider(parent:Instance,y:number,titleText:string,currentValue
 	fill.Size=UDim2.new(0,0,1,0)
 	fill.BackgroundColor3=Color3.fromRGB(0,180,120)
 	fill.BorderSizePixel=0
+	fill.Active=false
+	fill.ZIndex=6
 	fill.Parent=bar
 	local fc=Instance.new("UICorner")
 	fc.CornerRadius=UDim.new(1,0)
@@ -271,6 +304,8 @@ local function makeSlider(parent:Instance,y:number,titleText:string,currentValue
 	knob.AnchorPoint=Vector2.new(0.5,0.5)
 	knob.BackgroundColor3=Color3.new(1,1,1)
 	knob.BorderSizePixel=0
+	knob.Active=false
+	knob.ZIndex=7
 	knob.Parent=bar
 	local kc=Instance.new("UICorner")
 	kc.CornerRadius=UDim.new(1,0)
@@ -296,6 +331,7 @@ modeLabel.TextColor3=Color3.fromRGB(200,200,210)
 modeLabel.Font=Enum.Font.GothamBold
 modeLabel.TextSize=FS
 modeLabel.TextXAlignment=Enum.TextXAlignment.Left
+modeLabel.ZIndex=5
 modeLabel.Parent=tpPage
 
 local tweenBtn=makeButton(tpPage,"Tween",42,0,80,22,Color3.fromRGB(0,180,120))
@@ -331,8 +367,9 @@ grabWindow.Size=UDim2.new(0,230,0,320)
 grabWindow.Position=UDim2.new(0.5,-350,0.5,-160)
 grabWindow.BackgroundColor3=Color3.fromRGB(35,35,42)
 grabWindow.BorderSizePixel=0
-grabWindow.Active=true
+grabWindow.Active=false  -- ★ 子ボタンにタッチを通す
 grabWindow.Visible=false
+grabWindow.ZIndex=20
 grabWindow.Parent=screenGui
 
 local grabWindowCorner=Instance.new("UICorner")
@@ -340,9 +377,12 @@ grabWindowCorner.CornerRadius=UDim.new(0,8)
 grabWindowCorner.Parent=grabWindow
 
 local grabTitleBar=Instance.new("Frame")
+grabTitleBar.Name="GrabTitleBar"  -- ★ 追加: p2から名前で取得
 grabTitleBar.Size=UDim2.new(1,0,0,24)
 grabTitleBar.BackgroundColor3=Color3.fromRGB(150,90,200)
 grabTitleBar.BorderSizePixel=0
+grabTitleBar.Active=true  -- ★ ドラッグ用にActive
+grabTitleBar.ZIndex=21
 grabTitleBar.Parent=grabWindow
 
 local grabTitleCorner=Instance.new("UICorner")
@@ -358,6 +398,7 @@ grabTitleLabel.TextColor3=Color3.new(1,1,1)
 grabTitleLabel.TextXAlignment=Enum.TextXAlignment.Left
 grabTitleLabel.Font=Enum.Font.GothamBold
 grabTitleLabel.TextSize=FS
+grabTitleLabel.ZIndex=22
 grabTitleLabel.Parent=grabTitleBar
 
 local grabCloseBtn=Instance.new("TextButton")
@@ -369,6 +410,7 @@ grabCloseBtn.Text="X"
 grabCloseBtn.TextColor3=Color3.new(1,1,1)
 grabCloseBtn.Font=Enum.Font.GothamBold
 grabCloseBtn.TextSize=11
+grabCloseBtn.ZIndex=23
 grabCloseBtn.Parent=grabTitleBar
 
 local closeBtnCorner=Instance.new("UICorner")
@@ -386,6 +428,7 @@ grabModeTitle.TextColor3=Color3.fromRGB(200,200,210)
 grabModeTitle.Font=Enum.Font.GothamBold
 grabModeTitle.TextSize=FS
 grabModeTitle.TextXAlignment=Enum.TextXAlignment.Left
+grabModeTitle.ZIndex=22
 grabModeTitle.Parent=grabWindow
 
 local grabModeAllBtn=makeButton(grabWindow,"All",6,48,105,26,Color3.fromRGB(0,180,120))
@@ -400,6 +443,7 @@ targetDisplayLabel.Text="Target: (未選択)"
 targetDisplayLabel.TextColor3=Color3.fromRGB(180,180,190)
 targetDisplayLabel.Font=Enum.Font.GothamBold
 targetDisplayLabel.TextSize=FS
+targetDisplayLabel.ZIndex=22
 targetDisplayLabel.Parent=grabWindow
 
 local targetDisplayCorner=Instance.new("UICorner")
@@ -417,7 +461,8 @@ targetListFrame.BorderSizePixel=0
 targetListFrame.ScrollBarThickness=5
 targetListFrame.ScrollBarImageColor3=Color3.fromRGB(0,180,120)
 targetListFrame.CanvasSize=UDim2.new(0,0,0,0)
-targetListFrame.AutomaticCanvasSize=Enum.AutomaticSize.Y
+targetListFrame.Active=true  -- ★ スクロール入力を受ける
+targetListFrame.ZIndex=22
 targetListFrame.Parent=grabWindow
 
 local targetListCorner=Instance.new("UICorner")
@@ -436,6 +481,9 @@ listPadding.PaddingTop=UDim.new(0,4)
 listPadding.PaddingBottom=UDim.new(0,4)
 listPadding.Parent=targetListFrame
 
+-- ★ Layout追加後にAutomaticCanvasSizeを設定
+targetListFrame.AutomaticCanvasSize=Enum.AutomaticSize.Y
+
 local statusLabel=Instance.new("TextLabel")
 statusLabel.Size=UDim2.new(1,-12,0,14)
 statusLabel.Position=UDim2.new(0,6,1,-18)
@@ -445,6 +493,7 @@ statusLabel.TextColor3=Color3.fromRGB(180,180,190)
 statusLabel.Font=Enum.Font.Gotham
 statusLabel.TextSize=FS_SMALL
 statusLabel.TextXAlignment=Enum.TextXAlignment.Left
+statusLabel.ZIndex=5
 statusLabel.Parent=mainFrame
 
 local invisBadge=Instance.new("Frame")
@@ -453,7 +502,9 @@ invisBadge.Position=UDim2.new(1,-110,0,8)
 invisBadge.BackgroundColor3=Color3.fromRGB(0,180,220)
 invisBadge.BackgroundTransparency=0.15
 invisBadge.BorderSizePixel=0
+invisBadge.Active=false
 invisBadge.Visible=false
+invisBadge.ZIndex=30
 invisBadge.Parent=screenGui
 
 local badgeCorner=Instance.new("UICorner")
@@ -467,6 +518,7 @@ badgeLabel.Text="INVISIBLE"
 badgeLabel.TextColor3=Color3.new(1,1,1)
 badgeLabel.Font=Enum.Font.GothamBold
 badgeLabel.TextSize=10
+badgeLabel.ZIndex=31
 badgeLabel.Parent=invisBadge
 
 -- ★ エクスポート
@@ -498,10 +550,12 @@ M.DEFAULT_CONFIG=DEFAULT_CONFIG
 M.SAVED_CONFIG=SAVED_CONFIG
 M.screenGui=screenGui
 M.mainFrame=mainFrame
+M.titleBar=titleBar  -- ★ 追加: p2から直接参照可能に
 M.minimizedFrame=minimizedFrame
 M.mroxBtn=mroxBtn
 M.minimizeBtn=minimizeBtn
 M.grabWindow=grabWindow
+M.grabTitleBar=grabTitleBar  -- ★ 追加: p2から直接参照可能に
 M.grabCloseBtn=grabCloseBtn
 M.tpPage=tpPage
 M.togglePage=togglePage
