@@ -67,7 +67,6 @@ local GRAB_RADIUS_MIN=M.GRAB_RADIUS_MIN
 local GRAB_RADIUS_MAX=M.GRAB_RADIUS_MAX
 local FORWARD_TP_DISTANCE=M.FORWARD_TP_DISTANCE
 
--- ★ titleBar / grabTitleBar を名前で取得(フォールバックあり)
 local titleBar=M.titleBar or mainFrame:FindFirstChild("TitleBar")
 if not titleBar then
 	for _,child in ipairs(mainFrame:GetChildren()) do
@@ -117,7 +116,6 @@ local function saveConfig(tbl:{[string]:any})
 end
 
 local function persistConfig()
-	-- ★ SAVED_CONFIGの動的フィールドも同期してから保存
 	SAVED_CONFIG.currentMode=currentMode
 	SAVED_CONFIG.currentSpeed=currentSpeed
 	SAVED_CONFIG.autoReturnEnabled=autoReturnEnabled
@@ -508,16 +506,34 @@ task.spawn(function()
 end)
 
 -- ============================================================
--- Optimizer
+-- Optimizer (強化版)
 -- ============================================================
 local optimizerConn:RBXScriptConnection?=nil
+local optimizerRestoreList:{{obj:Instance,prop:string,val:any}}={}
+
+local function isCharacterDescendant(desc:Instance):boolean
+	local parent=desc.Parent
+	local ancestorModel=parent and parent:FindFirstAncestorOfClass("Model")
+	return ancestorModel~=nil and ancestorModel:FindFirstChildOfClass("Humanoid")~=nil
+end
 
 local function applyOptimizer()
 	if not optimizerEnabled then return end
 	pcall(function()
-		optimizerSaved.ShadowSoftness=Lighting.ShadowSoftness
+		-- Lighting
+		if optimizerSaved.ShadowSoftness==nil then
+			optimizerSaved.ShadowSoftness=Lighting.ShadowSoftness
+		end
 		Lighting.ShadowSoftness=0
+		if optimizerSaved.GlobalShadows==nil then
+			optimizerSaved.GlobalShadows=Lighting.GlobalShadows
+		end
 		Lighting.GlobalShadows=false
+		if optimizerSaved.FogEnd==nil then
+			optimizerSaved.FogEnd=Lighting.FogEnd
+		end
+		Lighting.FogEnd=100000
+		-- Post-processing effects
 		for _,effect in ipairs(Lighting:GetChildren()) do
 			if effect:IsA("BlurEffect") or effect:IsA("BloomEffect") or effect:IsA("DepthOfFieldEffect") or effect:IsA("SunRaysEffect") or effect:IsA("ColorCorrectionEffect") then
 				if optimizerSaved[effect.Name]==nil then
@@ -526,16 +542,100 @@ local function applyOptimizer()
 				effect.Enabled=false
 			end
 		end
+		-- Atmosphere / Sky
+		for _,desc in ipairs(Lighting:GetDescendants()) do
+			if desc:IsA("Atmosphere") then
+				if optimizerSaved[desc:GetFullName().."_Density"]==nil then
+					optimizerSaved[desc:GetFullName().."_Density"]=desc.Density
+				end
+				desc.Density=0
+				if optimizerSaved[desc:GetFullName().."_Haze"]==nil then
+					optimizerSaved[desc:GetFullName().."_Haze"]=desc.Haze
+				end
+				desc.Haze=0
+			elseif desc:IsA("Sky") then
+				if optimizerSaved[desc:GetFullName().."_StarCount"]==nil then
+					optimizerSaved[desc:GetFullName().."_StarCount"]=desc.StarCount
+				end
+				desc.StarCount=0
+				if optimizerSaved[desc:GetFullName().."_MoonAngularSize"]==nil then
+					optimizerSaved[desc:GetFullName().."_MoonAngularSize"]=desc.MoonAngularSize
+				end
+				desc.MoonAngularSize=0
+				if optimizerSaved[desc:GetFullName().."_SunAngularSize"]==nil then
+					optimizerSaved[desc:GetFullName().."_SunAngularSize"]=desc.SunAngularSize
+				end
+				desc.SunAngularSize=0
+			end
+		end
+		-- Workspace effects
 		for _,desc in ipairs(workspace:GetDescendants()) do
-			if desc:IsA("ParticleEmitter") or desc:IsA("Trail") or desc:IsA("Beam") then
-				local parent=desc.Parent
-				local ancestorModel=parent and parent:FindFirstAncestorOfClass("Model")
-				local isChar=ancestorModel~=nil and ancestorModel:FindFirstChildOfClass("Humanoid")~=nil
-				if not isChar and desc.Enabled then
-					desc.Enabled=false
+			if desc:IsA("ParticleEmitter") or desc:IsA("Trail") or desc:IsA("Beam") or desc:IsA("Fire") or desc:IsA("Smoke") or desc:IsA("Sparkles") then
+				if not isCharacterDescendant(desc) then
+					if desc:IsA("ParticleEmitter") or desc:IsA("Trail") or desc:IsA("Beam") or desc:IsA("Fire") or desc:IsA("Smoke") or desc:IsA("Sparkles") then
+						if desc.Enabled then
+							optimizerRestoreList[#optimizerRestoreList+1]={obj=desc,prop="Enabled",val=true}
+							desc.Enabled=false
+						end
+					end
+				end
+			elseif desc:IsA("Highlight") then
+				if not isCharacterDescendant(desc) then
+					if desc.Enabled then
+						optimizerRestoreList[#optimizerRestoreList+1]={obj=desc,prop="Enabled",val=true}
+						desc.Enabled=false
+					end
+				end
+			elseif desc:IsA("Decal") or desc:IsA("Texture") then
+				if not isCharacterDescendant(desc) then
+					if desc.Transparency<1 then
+						optimizerRestoreList[#optimizerRestoreList+1]={obj=desc,prop="Transparency",val=desc.Transparency}
+						desc.Transparency=1
+					end
+				end
+			elseif desc:IsA("Light") then
+				if not isCharacterDescendant(desc) then
+					if desc.Shadows then
+						optimizerRestoreList[#optimizerRestoreList+1]={obj=desc,prop="Shadows",val=true}
+						desc.Shadows=false
+					end
+				end
+			elseif desc:IsA("Sound") then
+				if not isCharacterDescendant(desc) then
+					if desc.Volume>0 and desc.Looped then
+						optimizerRestoreList[#optimizerRestoreList+1]={obj=desc,prop="Volume",val=desc.Volume}
+						desc.Volume=0
+					end
+				end
+			elseif desc:IsA("SurfaceAppearance") then
+				if not isCharacterDescendant(desc) then
+					if desc.AlphaMode~=Enum.AlphaMode.Overlay then
+						optimizerRestoreList[#optimizerRestoreList+1]={obj=desc,prop="AlphaMode",val=desc.AlphaMode}
+						desc.AlphaMode=Enum.AlphaMode.Overlay
+					end
 				end
 			end
 		end
+		-- Terrain water reflection
+		pcall(function()
+			local terrain=workspace:FindFirstChildOfClass("Terrain")
+			if terrain then
+				terrain.WaterReflectance=0
+				terrain.WaterTransparency=1
+				terrain.WaterWaveSize=0
+				terrain.WaterWaveSpeed=0
+			end
+		end)
+		-- Render quality
+		pcall(function()
+			local settings=settings()
+			if settings and settings.Rendering then
+				if optimizerSaved.QualityLevel==nil then
+					optimizerSaved.QualityLevel=settings.Rendering.QualityLevel
+				end
+				settings.Rendering.QualityLevel=1
+			end
+		end)
 	end)
 end
 
@@ -544,17 +644,56 @@ local function restoreOptimizer()
 		if optimizerSaved.ShadowSoftness then
 			Lighting.ShadowSoftness=optimizerSaved.ShadowSoftness
 		end
-		Lighting.GlobalShadows=true
+		if optimizerSaved.GlobalShadows~=nil then
+			Lighting.GlobalShadows=optimizerSaved.GlobalShadows
+		else
+			Lighting.GlobalShadows=true
+		end
+		if optimizerSaved.FogEnd then
+			Lighting.FogEnd=optimizerSaved.FogEnd
+		end
 		for _,effect in ipairs(Lighting:GetChildren()) do
 			if optimizerSaved[effect.Name]~=nil then
 				effect.Enabled=optimizerSaved[effect.Name]
 			end
 		end
-		for _,desc in ipairs(workspace:GetDescendants()) do
-			if desc:IsA("ParticleEmitter") or desc:IsA("Trail") or desc:IsA("Beam") then
-				desc.Enabled=true
+		for _,desc in ipairs(Lighting:GetDescendants()) do
+			if desc:IsA("Atmosphere") then
+				local dKey=desc:GetFullName().."_Density"
+				if optimizerSaved[dKey]~=nil then desc.Density=optimizerSaved[dKey] end
+				local hKey=desc:GetFullName().."_Haze"
+				if optimizerSaved[hKey]~=nil then desc.Haze=optimizerSaved[hKey] end
+			elseif desc:IsA("Sky") then
+				local sKey=desc:GetFullName().."_StarCount"
+				if optimizerSaved[sKey]~=nil then desc.StarCount=optimizerSaved[sKey] end
+				local mKey=desc:GetFullName().."_MoonAngularSize"
+				if optimizerSaved[mKey]~=nil then desc.MoonAngularSize=optimizerSaved[mKey] end
+				local sunKey=desc:GetFullName().."_SunAngularSize"
+				if optimizerSaved[sunKey]~=nil then desc.SunAngularSize=optimizerSaved[sunKey] end
 			end
 		end
+		for i=#optimizerRestoreList,1,-1 do
+			local item=optimizerRestoreList[i]
+			pcall(function()
+				item.obj[item.prop]=item.val
+			end)
+		end
+		optimizerRestoreList={}
+		pcall(function()
+			local terrain=workspace:FindFirstChildOfClass("Terrain")
+			if terrain then
+				terrain.WaterReflectance=1
+				terrain.WaterTransparency=0
+				terrain.WaterWaveSize=0.15
+				terrain.WaterWaveSpeed=10
+			end
+		end)
+		pcall(function()
+			local settings=settings()
+			if settings and settings.Rendering and optimizerSaved.QualityLevel then
+				settings.Rendering.QualityLevel=optimizerSaved.QualityLevel
+			end
+		end)
 	end)
 	optimizerSaved={}
 end
@@ -572,7 +711,7 @@ local function setOptimizer(enabled:boolean)
 		optimizerConn=RunService.Heartbeat:Connect(function()
 			if not optimizerEnabled then return end
 		end)
-		setStatus("Optimizer ON (軽量化)",Color3.fromRGB(100,200,100))
+		setStatus("Optimizer ON (超軽量化)",Color3.fromRGB(100,200,100))
 	else
 		restoreOptimizer()
 		setStatus("Optimizer OFF",Color3.fromRGB(180,180,190))
@@ -1039,6 +1178,65 @@ local function isOwnPlot(plot:Instance):boolean
 	return false
 end
 
+-- ★ 自分のPlotを取得
+local function getOwnPlot():Model?
+	local plotsFolder=workspace:FindFirstChild("Plots")
+	if not plotsFolder then return nil end
+	for _,plot in ipairs(plotsFolder:GetChildren()) do
+		if plot:IsA("Model") and isOwnPlot(plot) then
+			return plot
+		end
+	end
+	return nil
+end
+
+-- ★ 自分の基地の収集ゾーン座標を取得
+-- 収集ゾーン = 自分のPlot内で「Collect」「収集」系のProximityPrompt or 指定パーツ
+local function getOwnCollectZonePosition():Vector3?
+	local ownPlot=getOwnPlot()
+	if not ownPlot then return nil end
+	-- 1) "Collect" / "Collect All" 系のプロンプトを探す
+	for _,desc in ipairs(ownPlot:GetDescendants()) do
+		if desc:IsA("ProximityPrompt") and desc.Enabled then
+			local at=desc.ActionText
+			if at=="Collect" or at=="Collect All" or at=="収集" or at:find("Collect") or at:find("収集") then
+				local part=getPromptPart(desc)
+				if part then return part.Position end
+			end
+		end
+	end
+	-- 2) "CollectZone" / "Collection" / "GatherZone" 系の名前のパーツ/モデル
+	local namePatterns={"CollectZone","Collection","GatherZone","CollectArea","CollectionZone","収集ゾーン","Collect"}
+	for _,desc in ipairs(ownPlot:GetDescendants()) do
+		if desc:IsA("BasePart") then
+			for _,pat in ipairs(namePatterns) do
+				if desc.Name:find(pat) then
+					return desc.Position
+				end
+			end
+		elseif desc:IsA("Model") then
+			for _,pat in ipairs(namePatterns) do
+				if desc.Name:find(pat) then
+					local primary=desc.PrimaryPart or desc:FindFirstChildWhichIsA("BasePart")
+					if primary then return primary.Position end
+				end
+			end
+		end
+	end
+	-- 3) "YourBase" の位置をフォールバック
+	local sign=ownPlot:FindFirstChild("PlotSign")
+	if sign then
+		local yourBase=sign:FindFirstChild("YourBase")
+		if yourBase and yourBase:IsA("BillboardGui") then
+			local adornee=yourBase.Adornee
+			if adornee and adornee:IsA("BasePart") then
+				return adornee.Position
+			end
+		end
+	end
+	return nil
+end
+
 local function getAllStealPrompts():{{prompt:ProximityPrompt,pos:Vector3,name:string,uid:string,plotName:string}}
 	local list:{{prompt:ProximityPrompt,pos:Vector3,name:string,uid:string,plotName:string}}={}
 	local idx=0
@@ -1132,7 +1330,7 @@ local function setAutoGrab(enabled:boolean)
 		autoGrabConn=nil
 	end
 	if enabled then
-		lastAutoGrabCheck=os.clock()  -- ★ 初回即発火を防ぐ
+		lastAutoGrabCheck=os.clock()
 		autoGrabConn=RunService.Heartbeat:Connect(function()
 			if not autoGrabEnabled then return end
 			local now=os.clock()
@@ -1164,6 +1362,7 @@ local function refreshTargetList()
 		noTargetLabel.TextColor3=Color3.fromRGB(150,150,160)
 		noTargetLabel.Font=Enum.Font.Gotham
 		noTargetLabel.TextSize=FS_SMALL
+		noTargetLabel.Active=false
 		noTargetLabel.ZIndex=23
 		noTargetLabel.Parent=targetListFrame
 		return
@@ -1363,14 +1562,21 @@ local function instantSteal()
 		setStatus("移動できません",Color3.fromRGB(255,100,100))
 		return
 	end
-	if not hasSpawnPos then
-		setStatus("出現位置を取得中です...",Color3.fromRGB(255,200,100))
-		return
-	end
-	local spawnPos=spawnPosition
-	if not isValidPosition(spawnPos) then
-		setStatus("座標が不正です",Color3.fromRGB(255,100,100))
-		return
+	-- ★ TP先:自分の基地の収集ゾーンを優先、なければspawnPosition
+	local tpTargetPos:Vector3?=nil
+	local collectPos=getOwnCollectZonePosition()
+	if collectPos then
+		tpTargetPos=collectPos
+	else
+		if not hasSpawnPos then
+			setStatus("出現位置を取得中です...",Color3.fromRGB(255,200,100))
+			return
+		end
+		if not isValidPosition(spawnPosition) then
+			setStatus("座標が不正です",Color3.fromRGB(255,100,100))
+			return
+		end
+		tpTargetPos=spawnPosition
 	end
 	local targetPrompt:ProximityPrompt?=nil
 	if selectedTargetUid then
@@ -1401,7 +1607,6 @@ local function instantSteal()
 			return
 		end
 	end
-	-- ★ クールダウンチェックを triggerPrompt より先に
 	local now=os.clock()
 	if now-lastTeleportTime<COOLDOWN then
 		setStatus("クールダウン中...",Color3.fromRGB(255,200,100))
@@ -1413,7 +1618,7 @@ local function instantSteal()
 	end
 	setStatus("Insta Steal: 盗み実行中...",Color3.fromRGB(0,180,255))
 	triggerPrompt(targetPrompt)
-	local resolvedPos=resolveTargetPosition(spawnPos)
+	local resolvedPos=resolveTargetPosition(tpTargetPos)
 	local originPos=root.Position
 	isTeleporting=true
 	local function doAutoReturnIfNeeded()
@@ -1429,11 +1634,21 @@ local function instantSteal()
 				lastTeleportTime=os.clock()
 				return
 			end
-			setStatus("自動で元の位置に戻ります...",Color3.fromRGB(180,140,255))
-			doInstantTeleport(char,root,originPos)
-			setStatus("Auto Return 完了",Color3.fromRGB(180,140,255))
-			isTeleporting=false
-			lastTeleportTime=os.clock()
+			-- ★ TweenモードならTweenで戻る
+			if currentMode=="Tween" then
+				setStatus("Auto Return (Tween)...",Color3.fromRGB(180,140,255))
+				doTweenTeleport(char,root,originPos,currentSpeed,function()
+					setStatus("Auto Return 完了 (Tween)",Color3.fromRGB(180,140,255))
+					isTeleporting=false
+					lastTeleportTime=os.clock()
+				end)
+			else
+				setStatus("Auto Return (Instant)...",Color3.fromRGB(180,140,255))
+				doInstantTeleport(char,root,originPos)
+				setStatus("Auto Return 完了 (Instant)",Color3.fromRGB(180,140,255))
+				isTeleporting=false
+				lastTeleportTime=os.clock()
+			end
 		end)
 	end
 	if currentMode=="Instant" then
@@ -1443,7 +1658,7 @@ local function instantSteal()
 			return
 		end
 		doInstantTeleport(char,root,resolvedPos)
-		setStatus("Insta Steal 完了 (Instant) → 出現位置へ戻りました",Color3.fromRGB(100,220,120))
+		setStatus("Insta Steal 完了 (Instant) → 収集ゾーンへ移動",Color3.fromRGB(100,220,120))
 		doAutoReturnIfNeeded()
 	else
 		doTweenTeleport(char,root,resolvedPos,currentSpeed,function()
@@ -1635,7 +1850,6 @@ resetConfigBtn.MouseButton1Click:Connect(function()
 		selectedTargetUid=nil
 		INSTANT_HOLD_TIME=DEFAULT_CONFIG.INSTANT_HOLD_TIME
 		AUTO_RETURN_DELAY=DEFAULT_CONFIG.AUTO_RETURN_DELAY
-		-- ★ SAVED_CONFIGもリセット
 		SAVED_CONFIG.INSTANT_HOLD_TIME=DEFAULT_CONFIG.INSTANT_HOLD_TIME
 		SAVED_CONFIG.AUTO_RETURN_DELAY=DEFAULT_CONFIG.AUTO_RETURN_DELAY
 		updateModeButtons()
