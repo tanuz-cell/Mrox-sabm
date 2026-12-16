@@ -38,6 +38,7 @@ local tweenBtn=M.tweenBtn
 local instantBtn=M.instantBtn
 local teleportBtn=M.teleportBtn
 local forwardTPBtn=M.forwardTPBtn
+local instantResetBtn=M.instantResetBtn
 local autoReturnBtn=M.autoReturnBtn
 local noclipBtn=M.noclipBtn
 local infiniteJumpBtn=M.infiniteJumpBtn
@@ -1589,6 +1590,18 @@ local function forwardTeleport()
 	setStatus(("Forward TP: %.0f studs"):format(FORWARD_TP_DISTANCE),Color3.fromRGB(0,180,255))
 end
 
+-- ★ Instant Reset(即時リスポーン)
+local function instantReset()
+	local char=player.Character
+	if not char then setStatus("キャラクターが見つかりません",Color3.fromRGB(255,100,100));return end
+	local humanoid=char:FindFirstChildOfClass("Humanoid")
+	if not humanoid then setStatus("Humanoidが見つかりません",Color3.fromRGB(255,100,100));return end
+	setStatus("Instant Reset: リスポーン中...",Color3.fromRGB(200,60,60))
+	pcall(function()
+		humanoid.Health=0
+	end)
+end
+
 local function scheduleSpawnSave(char:Model)
 	if spawnPosLocked then return end
 	task.spawn(function()
@@ -1625,6 +1638,7 @@ instantBtn.MouseButton1Click:Connect(function()
 end)
 teleportBtn.MouseButton1Click:Connect(function() pcall(function() instantSteal() end) end)
 forwardTPBtn.MouseButton1Click:Connect(function() pcall(function() forwardTeleport() end) end)
+instantResetBtn.MouseButton1Click:Connect(function() pcall(function() instantReset() end) end)
 autoReturnBtn.MouseButton1Click:Connect(function()
 	pcall(function()
 		autoReturnEnabled=not autoReturnEnabled
