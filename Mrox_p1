@@ -79,8 +79,8 @@ mainFrame.Size=UDim2.new(0,UI_WIDTH,0,UI_HEIGHT)
 mainFrame.Position=UDim2.new(0.5,-UI_WIDTH/2,0.5,-UI_HEIGHT/2)
 mainFrame.BackgroundColor3=Color3.fromRGB(35,35,42)
 mainFrame.BorderSizePixel=0
-mainFrame.Active=false
-mainFrame.ClipsDescendants=true
+mainFrame.Active=true            -- ★ 入力を正常に受ける
+mainFrame.ClipsDescendants=true  -- ★ 子の突き抜け防止
 mainFrame.Visible=true
 mainFrame.ZIndex=2
 mainFrame.Parent=screenGui
@@ -124,6 +124,7 @@ minimizeBtn.Text="−"
 minimizeBtn.TextColor3=Color3.new(1,1,1)
 minimizeBtn.Font=Enum.Font.GothamBold
 minimizeBtn.TextSize=14
+minimizeBtn.Active=true
 minimizeBtn.ZIndex=5
 minimizeBtn.Parent=titleBar
 
@@ -136,7 +137,7 @@ minimizedFrame.Size=UDim2.new(0,80,0,32)
 minimizedFrame.Position=UDim2.new(0.5,-40,0.5,-16)
 minimizedFrame.BackgroundColor3=Color3.fromRGB(0,140,220)
 minimizedFrame.BorderSizePixel=0
-minimizedFrame.Active=false
+minimizedFrame.Active=true
 minimizedFrame.Visible=false
 minimizedFrame.ZIndex=10
 minimizedFrame.Parent=screenGui
@@ -158,6 +159,7 @@ mroxBtn.Text="Mrox"
 mroxBtn.TextColor3=Color3.new(1,1,1)
 mroxBtn.Font=Enum.Font.GothamBold
 mroxBtn.TextSize=13
+mroxBtn.Active=true
 mroxBtn.ZIndex=11
 mroxBtn.Parent=minimizedFrame
 
@@ -166,7 +168,7 @@ tabBar.Size=UDim2.new(1,-12,0,22)
 tabBar.Position=UDim2.new(0,6,0,28)
 tabBar.BackgroundColor3=Color3.fromRGB(50,50,58)
 tabBar.BorderSizePixel=0
-tabBar.Active=false
+tabBar.Active=true
 tabBar.ZIndex=3
 tabBar.Parent=mainFrame
 
@@ -189,6 +191,7 @@ for i,name in ipairs(TAB_NAMES) do
 	btn.TextColor3=Color3.fromRGB(200,200,210)
 	btn.Font=Enum.Font.GothamBold
 	btn.TextSize=IS_MOBILE and 10 or 11
+	btn.Active=true
 	btn.ZIndex=4
 	btn.Parent=tabBar
 	tabButtons[name]=btn
@@ -198,7 +201,7 @@ local pageContainer=Instance.new("Frame")
 pageContainer.Size=UDim2.new(1,-12,1,-76)
 pageContainer.Position=UDim2.new(0,6,0,54)
 pageContainer.BackgroundTransparency=1
-pageContainer.Active=false
+pageContainer.Active=true
 pageContainer.ZIndex=2
 pageContainer.Parent=mainFrame
 
@@ -207,7 +210,7 @@ for _,name in ipairs(TAB_NAMES) do
 	page.Size=UDim2.new(1,0,1,0)
 	page.Position=UDim2.new(0,0,0,0)
 	page.BackgroundTransparency=1
-	page.Active=false
+	page.Active=true
 	page.Visible=false
 	page.ZIndex=2
 	page.Parent=pageContainer
@@ -344,7 +347,6 @@ local autoReturnBtn=makeButton(tpPage,"Auto Return: OFF",0,28+(BH+8)*2,BW,BH,Col
 local tweenSliderY=28+(BH+8)*2+BH+8
 local tweenSlider=makeSlider(tpPage,tweenSliderY,("Tween Speed: %d"):format(SAVED_CONFIG.currentSpeed or 200),SAVED_CONFIG.currentSpeed or 200)
 
--- Toggles: Invisible削除、OptimizerもPerformanceへ移動
 local togglePage=tabPages["Toggles"]
 local TOGGLE_TOP=2
 local TOGGLE_STEP=BH+GAP
@@ -361,7 +363,6 @@ local bottomButtonsY=grabRadiusSliderY+SLIDER_BLOCK_H+6
 local openGrabWindowBtn=makeButton(togglePage,"Open Grab Window",0,bottomButtonsY,BW,BH,Color3.fromRGB(150,90,200))
 local resetConfigBtn=makeButton(togglePage,"Reset Config",0,bottomButtonsY+BH+GAP,BW,BH,Color3.fromRGB(200,60,60))
 
--- Performance タブ: Optimizer / UnWalk
 local perfPage=tabPages["Performance"]
 local PERF_TOP=2
 local PERF_STEP=BH+GAP
@@ -387,7 +388,7 @@ grabWindow.Size=UDim2.new(0,230,0,320)
 grabWindow.Position=UDim2.new(0.5,-350,0.5,-160)
 grabWindow.BackgroundColor3=Color3.fromRGB(35,35,42)
 grabWindow.BorderSizePixel=0
-grabWindow.Active=false
+grabWindow.Active=true
 grabWindow.Visible=false
 grabWindow.ZIndex=20
 grabWindow.Parent=screenGui
@@ -431,6 +432,7 @@ grabCloseBtn.Text="X"
 grabCloseBtn.TextColor3=Color3.new(1,1,1)
 grabCloseBtn.Font=Enum.Font.GothamBold
 grabCloseBtn.TextSize=11
+grabCloseBtn.Active=true
 grabCloseBtn.ZIndex=23
 grabCloseBtn.Parent=grabTitleBar
 
