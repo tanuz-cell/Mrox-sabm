@@ -231,7 +231,6 @@ local function updateGrabRadiusUI(r:number)
 	grabRadiusSlider.valLabel.Text=tostring(r)
 end
 
--- ★ 全ボタン色統一
 local function updateModeButtons()
 	if currentMode=="Tween" then
 		tweenBtn.BackgroundColor3=BTN_ON_COLOR
