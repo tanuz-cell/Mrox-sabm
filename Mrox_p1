@@ -30,7 +30,7 @@ local function getConfigPath():string
 	return ("MroxSABM_config_%d.json"):format(player.UserId)
 end
 
-local DEFAULT_CONFIG={currentMode="Tween",currentSpeed=200,autoReturnEnabled=false,noclipEnabled=false,infiniteJumpEnabled=false,invisibleEnabled=false,noGravityEnabled=false,autoGrabEnabled=false,optimizerEnabled=false,currentWalkSpeed=30,currentGrabRadius=20,grabMode="All",selectedTargetUid=nil,INSTANT_HOLD_TIME=0.05,AUTO_RETURN_DELAY=0.1}
+local DEFAULT_CONFIG={currentMode="Tween",currentSpeed=200,autoReturnEnabled=false,noclipEnabled=false,infiniteJumpEnabled=false,noGravityEnabled=false,autoGrabEnabled=false,optimizerEnabled=false,unwalkEnabled=false,currentWalkSpeed=30,currentGrabRadius=20,grabMode="All",selectedTargetUid=nil,INSTANT_HOLD_TIME=0.05,AUTO_RETURN_DELAY=0.1}
 
 local function loadConfig():{[string]:any}
 	if HAS_FILESYSTEM then
@@ -80,7 +80,7 @@ mainFrame.Position=UDim2.new(0.5,-UI_WIDTH/2,0.5,-UI_HEIGHT/2)
 mainFrame.BackgroundColor3=Color3.fromRGB(35,35,42)
 mainFrame.BorderSizePixel=0
 mainFrame.Active=false
-mainFrame.ClipsDescendants=true  -- ★ 子がはみ出さないように
+mainFrame.ClipsDescendants=true
 mainFrame.Visible=true
 mainFrame.ZIndex=2
 mainFrame.Parent=screenGui
@@ -174,7 +174,7 @@ local tabBarCorner=Instance.new("UICorner")
 tabBarCorner.CornerRadius=UDim.new(0,5)
 tabBarCorner.Parent=tabBar
 
-local TAB_NAMES={"Teleport","Toggles"}
+local TAB_NAMES={"Teleport","Toggles","Performance"}
 local tabButtons:{[string]:TextButton}={}
 local tabPages:{[string]:Frame}={}
 
@@ -329,7 +329,6 @@ modeLabel.Active=false
 modeLabel.ZIndex=4
 modeLabel.Parent=tpPage
 
--- ★ モバイルでも突き抜けないよう幅を動的計算
 local MODE_BTN_GAP=4
 local MODE_BTN_X0=34
 local MODE_BTN_W=math.floor((BW-MODE_BTN_X0-MODE_BTN_GAP)/2)
@@ -345,16 +344,15 @@ local autoReturnBtn=makeButton(tpPage,"Auto Return: OFF",0,28+(BH+8)*2,BW,BH,Col
 local tweenSliderY=28+(BH+8)*2+BH+8
 local tweenSlider=makeSlider(tpPage,tweenSliderY,("Tween Speed: %d"):format(SAVED_CONFIG.currentSpeed or 200),SAVED_CONFIG.currentSpeed or 200)
 
+-- Toggles: Invisible削除、OptimizerもPerformanceへ移動
 local togglePage=tabPages["Toggles"]
 local TOGGLE_TOP=2
 local TOGGLE_STEP=BH+GAP
-local togglesCount=6
+local togglesCount=4
 local noclipBtn=makeButton(togglePage,"Noclip: OFF",0,TOGGLE_TOP+TOGGLE_STEP*0,BW,BH,Color3.fromRGB(70,70,80))
 local infiniteJumpBtn=makeButton(togglePage,"Inf Jump: OFF",0,TOGGLE_TOP+TOGGLE_STEP*1,BW,BH,Color3.fromRGB(70,70,80))
-local invisibleBtn=makeButton(togglePage,"Invisible: OFF",0,TOGGLE_TOP+TOGGLE_STEP*2,BW,BH,Color3.fromRGB(70,70,80))
-local noGravityBtn=makeButton(togglePage,"No Gravity: OFF",0,TOGGLE_TOP+TOGGLE_STEP*3,BW,BH,Color3.fromRGB(70,70,80))
-local autoGrabBtn=makeButton(togglePage,"Auto Grab: OFF",0,TOGGLE_TOP+TOGGLE_STEP*4,BW,BH,Color3.fromRGB(70,70,80))
-local optimizerBtn=makeButton(togglePage,"Optimizer: OFF",0,TOGGLE_TOP+TOGGLE_STEP*5,BW,BH,Color3.fromRGB(70,70,80))
+local noGravityBtn=makeButton(togglePage,"No Gravity: OFF",0,TOGGLE_TOP+TOGGLE_STEP*2,BW,BH,Color3.fromRGB(70,70,80))
+local autoGrabBtn=makeButton(togglePage,"Auto Grab: OFF",0,TOGGLE_TOP+TOGGLE_STEP*3,BW,BH,Color3.fromRGB(70,70,80))
 local afterTogglesY=TOGGLE_TOP+TOGGLE_STEP*togglesCount+8
 local wsSlider=makeSlider(togglePage,afterTogglesY,("WalkSpeed: %d"):format(SAVED_CONFIG.currentWalkSpeed or 30),SAVED_CONFIG.currentWalkSpeed or 30)
 local grabRadiusSliderY=afterTogglesY+SLIDER_BLOCK_H+SLIDER_GAP
@@ -362,6 +360,27 @@ local grabRadiusSlider=makeSlider(togglePage,grabRadiusSliderY,("Grab Radius: %d
 local bottomButtonsY=grabRadiusSliderY+SLIDER_BLOCK_H+6
 local openGrabWindowBtn=makeButton(togglePage,"Open Grab Window",0,bottomButtonsY,BW,BH,Color3.fromRGB(150,90,200))
 local resetConfigBtn=makeButton(togglePage,"Reset Config",0,bottomButtonsY+BH+GAP,BW,BH,Color3.fromRGB(200,60,60))
+
+-- Performance タブ: Optimizer / UnWalk
+local perfPage=tabPages["Performance"]
+local PERF_TOP=2
+local PERF_STEP=BH+GAP
+local optimizerBtn=makeButton(perfPage,"Optimizer: OFF",0,PERF_TOP+PERF_STEP*0,BW,BH,Color3.fromRGB(70,70,80))
+local unwalkBtn=makeButton(perfPage,"UnWalk: OFF",0,PERF_TOP+PERF_STEP*1,BW,BH,Color3.fromRGB(70,70,80))
+local perfNote=Instance.new("TextLabel")
+perfNote.Size=UDim2.new(1,0,0,30)
+perfNote.Position=UDim2.new(0,0,0,PERF_TOP+PERF_STEP*2+6)
+perfNote.BackgroundTransparency=1
+perfNote.Text="Optimizer: 軽量化(影/エフェクト/音等)\nUnWalk: キャラのアニメーション停止"
+perfNote.TextColor3=Color3.fromRGB(150,150,160)
+perfNote.Font=Enum.Font.Gotham
+perfNote.TextSize=FS_SMALL
+perfNote.TextWrapped=true
+perfNote.TextXAlignment=Enum.TextXAlignment.Left
+perfNote.TextYAlignment=Enum.TextYAlignment.Top
+perfNote.Active=false
+perfNote.ZIndex=5
+perfNote.Parent=perfPage
 
 local grabWindow=Instance.new("Frame")
 grabWindow.Size=UDim2.new(0,230,0,320)
@@ -500,32 +519,6 @@ statusLabel.Active=false
 statusLabel.ZIndex=5
 statusLabel.Parent=mainFrame
 
-local invisBadge=Instance.new("Frame")
-invisBadge.Size=UDim2.new(0,100,0,28)
-invisBadge.Position=UDim2.new(1,-110,0,8)
-invisBadge.BackgroundColor3=Color3.fromRGB(0,180,220)
-invisBadge.BackgroundTransparency=0.15
-invisBadge.BorderSizePixel=0
-invisBadge.Active=false
-invisBadge.Visible=false
-invisBadge.ZIndex=30
-invisBadge.Parent=screenGui
-
-local badgeCorner=Instance.new("UICorner")
-badgeCorner.CornerRadius=UDim.new(0,14)
-badgeCorner.Parent=invisBadge
-
-local badgeLabel=Instance.new("TextLabel")
-badgeLabel.Size=UDim2.new(1,0,1,0)
-badgeLabel.BackgroundTransparency=1
-badgeLabel.Text="INVISIBLE"
-badgeLabel.TextColor3=Color3.new(1,1,1)
-badgeLabel.Font=Enum.Font.GothamBold
-badgeLabel.TextSize=10
-badgeLabel.Active=false
-badgeLabel.ZIndex=31
-badgeLabel.Parent=invisBadge
-
 -- ★ エクスポート
 _G.MROX=_G.MROX or {}
 local M=_G.MROX
@@ -564,6 +557,7 @@ M.grabTitleBar=grabTitleBar
 M.grabCloseBtn=grabCloseBtn
 M.tpPage=tpPage
 M.togglePage=togglePage
+M.perfPage=perfPage
 M.tweenBtn=tweenBtn
 M.instantBtn=instantBtn
 M.teleportBtn=teleportBtn
@@ -571,10 +565,10 @@ M.forwardTPBtn=forwardTPBtn
 M.autoReturnBtn=autoReturnBtn
 M.noclipBtn=noclipBtn
 M.infiniteJumpBtn=infiniteJumpBtn
-M.invisibleBtn=invisibleBtn
 M.noGravityBtn=noGravityBtn
 M.autoGrabBtn=autoGrabBtn
 M.optimizerBtn=optimizerBtn
+M.unwalkBtn=unwalkBtn
 M.openGrabWindowBtn=openGrabWindowBtn
 M.resetConfigBtn=resetConfigBtn
 M.grabModeAllBtn=grabModeAllBtn
@@ -585,8 +579,6 @@ M.tweenSlider=tweenSlider
 M.wsSlider=wsSlider
 M.grabRadiusSlider=grabRadiusSlider
 M.statusLabel=statusLabel
-M.invisBadge=invisBadge
-M.badgeLabel=badgeLabel
 M.targetDisplayLabel=targetDisplayLabel
 M.targetListFrame=targetListFrame
 M.switchTab=switchTab
