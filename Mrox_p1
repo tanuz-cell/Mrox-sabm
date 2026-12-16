@@ -80,7 +80,7 @@ mainFrame.Position=UDim2.new(0.5,-UI_WIDTH/2,0.5,-UI_HEIGHT/2)
 mainFrame.BackgroundColor3=Color3.fromRGB(35,35,42)
 mainFrame.BorderSizePixel=0
 mainFrame.Active=false
-mainFrame.ClipsDescendants=false
+mainFrame.ClipsDescendants=true  -- ★ 子がはみ出さないように
 mainFrame.Visible=true
 mainFrame.ZIndex=2
 mainFrame.Parent=screenGui
@@ -111,6 +111,7 @@ titleLabel.TextColor3=Color3.new(1,1,1)
 titleLabel.TextXAlignment=Enum.TextXAlignment.Left
 titleLabel.Font=Enum.Font.GothamBold
 titleLabel.TextSize=IS_MOBILE and 10 or 12
+titleLabel.Active=false
 titleLabel.ZIndex=4
 titleLabel.Parent=titleBar
 
@@ -316,22 +317,25 @@ local FORWARD_TP_DISTANCE=30
 
 local tpPage=tabPages["Teleport"]
 local modeLabel=Instance.new("TextLabel")
-modeLabel.Size=UDim2.new(0,40,0,22)
+modeLabel.Size=UDim2.new(0,32,0,22)
 modeLabel.Position=UDim2.new(0,0,0,0)
 modeLabel.BackgroundTransparency=1
 modeLabel.Text="Mode:"
 modeLabel.TextColor3=Color3.fromRGB(200,200,210)
 modeLabel.Font=Enum.Font.GothamBold
-modeLabel.TextSize=FS
+modeLabel.TextSize=FS_SMALL
 modeLabel.TextXAlignment=Enum.TextXAlignment.Left
-modeLabel.Active=false  -- ★ タッチを通す
-modeLabel.ZIndex=4  -- ★ ボタンより下
+modeLabel.Active=false
+modeLabel.ZIndex=4
 modeLabel.Parent=tpPage
 
--- ★ Tween/Instantボタンは ZIndex=6 で modeLabel より前面に
-local tweenBtn=makeButton(tpPage,"Tween",42,0,80,22,Color3.fromRGB(0,180,120))
+-- ★ モバイルでも突き抜けないよう幅を動的計算
+local MODE_BTN_GAP=4
+local MODE_BTN_X0=34
+local MODE_BTN_W=math.floor((BW-MODE_BTN_X0-MODE_BTN_GAP)/2)
+local tweenBtn=makeButton(tpPage,"Tween",MODE_BTN_X0,0,MODE_BTN_W,22,Color3.fromRGB(0,180,120))
 tweenBtn.ZIndex=6
-local instantBtn=makeButton(tpPage,"Instant",126,0,80,22,Color3.fromRGB(120,120,130))
+local instantBtn=makeButton(tpPage,"Instant",MODE_BTN_X0+MODE_BTN_W+MODE_BTN_GAP,0,MODE_BTN_W,22,Color3.fromRGB(120,120,130))
 instantBtn.ZIndex=6
 
 local teleportBtn=makeButton(tpPage,"Instant Steal",0,28,BW,BH+4,Color3.fromRGB(0,140,220))
