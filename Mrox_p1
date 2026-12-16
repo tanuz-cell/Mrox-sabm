@@ -1,0 +1,540 @@
+local Players=game:GetService("Players")
+local UserInputService=game:GetService("UserInputService")
+local RunService=game:GetService("RunService")
+local ReplicatedStorage=game:GetService("ReplicatedStorage")
+local Lighting=game:GetService("Lighting")
+local player=Players.LocalPlayer
+local playerGui=player:WaitForChild("PlayerGui",30)
+if not playerGui then warn("[MroxSABM] PlayerGui が見つかりません") return end
+local existing=playerGui:FindFirstChild("MroxSABMScript")
+if existing then existing:Destroy() end
+
+local IS_MOBILE=UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled
+local IS_TABLET=UserInputService.TouchEnabled and UserInputService.KeyboardEnabled
+local IS_PC=UserInputService.KeyboardEnabled and not UserInputService.TouchEnabled
+local DEVICE_TYPE=IS_PC and "PC" or (IS_TABLET and "Tablet" or "Mobile")
+
+local UI_WIDTH=IS_PC and 260 or (IS_TABLET and 230 or 200)
+local UI_HEIGHT=IS_PC and 400 or (IS_TABLET and 360 or 330)
+local BW=IS_PC and 225 or (IS_TABLET and 200 or 180)
+local BH=IS_PC and 26 or (IS_TABLET and 24 or 22)
+local GAP=IS_PC and 5 or (IS_TABLET and 4 or 3)
+local FS=IS_PC and 12 or (IS_TABLET and 11 or 10)
+local FS_SMALL=IS_PC and 10 or (IS_TABLET and 9 or 9)
+local SLIDER_BLOCK_H=32
+local SLIDER_GAP=4
+
+local HAS_FILESYSTEM=(typeof(writefile)=="function" and typeof(readfile)=="function")
+
+local function getConfigPath():string
+	return ("MroxSABM_config_%d.json"):format(player.UserId)
+end
+
+local DEFAULT_CONFIG={currentMode="Tween",currentSpeed=200,autoReturnEnabled=false,noclipEnabled=false,infiniteJumpEnabled=false,invisibleEnabled=false,noGravityEnabled=false,autoGrabEnabled=false,optimizerEnabled=false,currentWalkSpeed=30,currentGrabRadius=20,grabMode="All",selectedTargetUid=nil,INSTANT_HOLD_TIME=0.05,AUTO_RETURN_DELAY=0.1}
+
+local function loadConfig():{[string]:any}
+	if HAS_FILESYSTEM then
+		local ok,content=pcall(function()
+			local path=getConfigPath()
+			if isfile and isfile(path) then return readfile(path) end
+			return nil
+		end)
+		if ok and content then
+			local decodeOk,decoded=pcall(function()
+				if typeof(decodeJSON)=="function" then return decodeJSON(content) end
+				local fn=loadstring or load
+				if fn then
+					local chunk=fn("return "..content)
+					if chunk then return chunk() end
+				end
+				return nil
+			end)
+			if decodeOk and type(decoded)=="table" then return decoded end
+		end
+	end
+	return _G["MroxSABM_memoryConfig"] or {}
+end
+
+local function mergeConfig(loaded:{[string]:any}):{[string]:any}
+	local result={}
+	for k,v in pairs(DEFAULT_CONFIG) do result[k]=v end
+	for k,v in pairs(loaded) do if result[k]~=nil then result[k]=v end end
+	return result
+end
+
+local SAVED_CONFIG=mergeConfig(loadConfig())
+
+local screenGui=Instance.new("ScreenGui")
+screenGui.Name="MroxSABMScript"
+screenGui.ResetOnSpawn=false
+screenGui.ZIndexBehavior=Enum.ZIndexBehavior.Sibling
+screenGui.DisplayOrder=999
+screenGui.IgnoreGuiInset=true
+screenGui.Enabled=true
+screenGui.Parent=playerGui
+
+local mainFrame=Instance.new("Frame")
+mainFrame.Name="MainFrame"
+mainFrame.Size=UDim2.new(0,UI_WIDTH,0,UI_HEIGHT)
+mainFrame.Position=UDim2.new(0.5,-UI_WIDTH/2,0.5,-UI_HEIGHT/2)
+mainFrame.BackgroundColor3=Color3.fromRGB(35,35,42)
+mainFrame.BorderSizePixel=0
+mainFrame.Active=true
+mainFrame.Visible=true
+mainFrame.Parent=screenGui
+
+local mainCorner=Instance.new("UICorner")
+mainCorner.CornerRadius=UDim.new(0,8)
+mainCorner.Parent=mainFrame
+
+local titleBar=Instance.new("Frame")
+titleBar.Size=UDim2.new(1,0,0,24)
+titleBar.BackgroundColor3=Color3.fromRGB(0,140,220)
+titleBar.BorderSizePixel=0
+titleBar.Parent=mainFrame
+
+local titleCorner=Instance.new("UICorner")
+titleCorner.CornerRadius=UDim.new(0,8)
+titleCorner.Parent=titleBar
+
+local titleLabel=Instance.new("TextLabel")
+titleLabel.Size=UDim2.new(1,-50,1,0)
+titleLabel.Position=UDim2.new(0,8,0,0)
+titleLabel.BackgroundTransparency=1
+titleLabel.Text=("Mrox SABM [%s]"):format(DEVICE_TYPE)
+titleLabel.TextColor3=Color3.new(1,1,1)
+titleLabel.TextXAlignment=Enum.TextXAlignment.Left
+titleLabel.Font=Enum.Font.GothamBold
+titleLabel.TextSize=IS_MOBILE and 10 or 12
+titleLabel.Parent=titleBar
+
+local minimizeBtn=Instance.new("TextButton")
+minimizeBtn.Size=UDim2.new(0,20,0,20)
+minimizeBtn.Position=UDim2.new(1,-24,0,2)
+minimizeBtn.BackgroundColor3=Color3.fromRGB(80,80,90)
+minimizeBtn.BorderSizePixel=0
+minimizeBtn.Text="−"
+minimizeBtn.TextColor3=Color3.new(1,1,1)
+minimizeBtn.Font=Enum.Font.GothamBold
+minimizeBtn.TextSize=14
+minimizeBtn.Parent=titleBar
+
+local minCorner=Instance.new("UICorner")
+minCorner.CornerRadius=UDim.new(0,6)
+minCorner.Parent=minimizeBtn
+
+local minimizedFrame=Instance.new("Frame")
+minimizedFrame.Size=UDim2.new(0,80,0,32)
+minimizedFrame.Position=UDim2.new(0.5,-40,0.5,-16)
+minimizedFrame.BackgroundColor3=Color3.fromRGB(0,140,220)
+minimizedFrame.BorderSizePixel=0
+minimizedFrame.Active=true
+minimizedFrame.Visible=false
+minimizedFrame.Parent=screenGui
+
+local minFrameCorner=Instance.new("UICorner")
+minFrameCorner.CornerRadius=UDim.new(0,16)
+minFrameCorner.Parent=minimizedFrame
+
+local minFrameStroke=Instance.new("UIStroke")
+minFrameStroke.Color=Color3.fromRGB(0,200,255)
+minFrameStroke.Thickness=2
+minFrameStroke.Parent=minimizedFrame
+
+local mroxBtn=Instance.new("TextButton")
+mroxBtn.Size=UDim2.new(1,0,1,0)
+mroxBtn.BackgroundTransparency=1
+mroxBtn.BorderSizePixel=0
+mroxBtn.Text="Mrox"
+mroxBtn.TextColor3=Color3.new(1,1,1)
+mroxBtn.Font=Enum.Font.GothamBold
+mroxBtn.TextSize=13
+mroxBtn.Parent=minimizedFrame
+
+local tabBar=Instance.new("Frame")
+tabBar.Size=UDim2.new(1,-12,0,22)
+tabBar.Position=UDim2.new(0,6,0,28)
+tabBar.BackgroundColor3=Color3.fromRGB(50,50,58)
+tabBar.BorderSizePixel=0
+tabBar.Parent=mainFrame
+
+local tabBarCorner=Instance.new("UICorner")
+tabBarCorner.CornerRadius=UDim.new(0,5)
+tabBarCorner.Parent=tabBar
+
+local TAB_NAMES={"Teleport","Toggles"}
+local tabButtons:{[string]:TextButton}={}
+local tabPages:{[string]:Frame}={}
+
+for i,name in ipairs(TAB_NAMES) do
+	local w=1/#TAB_NAMES
+	local btn=Instance.new("TextButton")
+	btn.Size=UDim2.new(w,0,1,0)
+	btn.Position=UDim2.new(w*(i-1),0,0,0)
+	btn.BackgroundTransparency=1
+	btn.BorderSizePixel=0
+	btn.Text=name
+	btn.TextColor3=Color3.fromRGB(200,200,210)
+	btn.Font=Enum.Font.GothamBold
+	btn.TextSize=IS_MOBILE and 10 or 11
+	btn.Parent=tabBar
+	tabButtons[name]=btn
+end
+
+local pageContainer=Instance.new("Frame")
+pageContainer.Size=UDim2.new(1,-12,1,-76)
+pageContainer.Position=UDim2.new(0,6,0,54)
+pageContainer.BackgroundTransparency=1
+pageContainer.Parent=mainFrame
+
+for _,name in ipairs(TAB_NAMES) do
+	local page=Instance.new("Frame")
+	page.Size=UDim2.new(1,0,1,0)
+	page.Position=UDim2.new(0,0,0,0)
+	page.BackgroundTransparency=1
+	page.Visible=false
+	page.Parent=pageContainer
+	tabPages[name]=page
+end
+
+local function switchTab(name:string)
+	for tName,btn in pairs(tabButtons) do
+		btn.TextColor3=(tName==name) and Color3.fromRGB(0,200,255) or Color3.fromRGB(200,200,210)
+	end
+	for pName,page in pairs(tabPages) do
+		page.Visible=(pName==name)
+	end
+end
+
+for name,btn in pairs(tabButtons) do
+	btn.MouseButton1Click:Connect(function() switchTab(name) end)
+end
+
+local function makeButton(parent:Instance,text:string,x:number,y:number,width:number,height:number,color:Color3):TextButton
+	local b=Instance.new("TextButton")
+	b.Size=UDim2.new(0,width,0,height)
+	b.Position=UDim2.new(0,x,0,y)
+	b.BackgroundColor3=color
+	b.BorderSizePixel=0
+	b.Text=text
+	b.TextColor3=Color3.new(1,1,1)
+	b.Font=Enum.Font.GothamBold
+	b.TextSize=FS
+	b.AutoButtonColor=true
+	b.Parent=parent
+	local c=Instance.new("UICorner")
+	c.CornerRadius=UDim.new(0,5)
+	c.Parent=b
+	return b
+end
+
+local function makeSlider(parent:Instance,y:number,titleText:string,currentValue:number)
+	local title=Instance.new("TextLabel")
+	title.Size=UDim2.new(0,120,0,14)
+	title.Position=UDim2.new(0,0,0,y)
+	title.BackgroundTransparency=1
+	title.Text=titleText
+	title.TextColor3=Color3.fromRGB(200,200,210)
+	title.Font=Enum.Font.Gotham
+	title.TextSize=FS_SMALL
+	title.TextXAlignment=Enum.TextXAlignment.Left
+	title.Parent=parent
+	local valLabel=Instance.new("TextLabel")
+	valLabel.Size=UDim2.new(0,50,0,14)
+	valLabel.Position=UDim2.new(1,-50,0,y)
+	valLabel.BackgroundTransparency=1
+	valLabel.Text=tostring(currentValue)
+	valLabel.TextColor3=Color3.fromRGB(100,220,120)
+	valLabel.Font=Enum.Font.GothamBold
+	valLabel.TextSize=FS_SMALL
+	valLabel.TextXAlignment=Enum.TextXAlignment.Right
+	valLabel.Parent=parent
+	local bar=Instance.new("Frame")
+	bar.Size=UDim2.new(1,0,0,5)
+	bar.Position=UDim2.new(0,0,0,y+17)
+	bar.BackgroundColor3=Color3.fromRGB(60,60,68)
+	bar.BorderSizePixel=0
+	bar.Parent=parent
+	local bc=Instance.new("UICorner")
+	bc.CornerRadius=UDim.new(1,0)
+	bc.Parent=bar
+	local fill=Instance.new("Frame")
+	fill.Size=UDim2.new(0,0,1,0)
+	fill.BackgroundColor3=Color3.fromRGB(0,180,120)
+	fill.BorderSizePixel=0
+	fill.Parent=bar
+	local fc=Instance.new("UICorner")
+	fc.CornerRadius=UDim.new(1,0)
+	fc.Parent=fill
+	local knob=Instance.new("Frame")
+	knob.Size=UDim2.new(0,12,0,12)
+	knob.AnchorPoint=Vector2.new(0.5,0.5)
+	knob.BackgroundColor3=Color3.new(1,1,1)
+	knob.BorderSizePixel=0
+	knob.Parent=bar
+	local kc=Instance.new("UICorner")
+	kc.CornerRadius=UDim.new(1,0)
+	kc.Parent=knob
+	return {title=title,valLabel=valLabel,bar=bar,fill=fill,knob=knob}
+end
+
+local SPEED_MIN=10
+local SPEED_MAX=1000
+local WALKSPEED_MIN=30
+local WALKSPEED_MAX=120
+local GRAB_RADIUS_MIN=5
+local GRAB_RADIUS_MAX=100
+local FORWARD_TP_DISTANCE=30
+
+local tpPage=tabPages["Teleport"]
+local modeLabel=Instance.new("TextLabel")
+modeLabel.Size=UDim2.new(0,40,0,22)
+modeLabel.Position=UDim2.new(0,0,0,0)
+modeLabel.BackgroundTransparency=1
+modeLabel.Text="Mode:"
+modeLabel.TextColor3=Color3.fromRGB(200,200,210)
+modeLabel.Font=Enum.Font.GothamBold
+modeLabel.TextSize=FS
+modeLabel.TextXAlignment=Enum.TextXAlignment.Left
+modeLabel.Parent=tpPage
+
+local tweenBtn=makeButton(tpPage,"Tween",42,0,80,22,Color3.fromRGB(0,180,120))
+local instantBtn=makeButton(tpPage,"Instant",126,0,80,22,Color3.fromRGB(120,120,130))
+
+local teleportBtn=makeButton(tpPage,"Instant Steal",0,28,BW,BH+4,Color3.fromRGB(0,140,220))
+teleportBtn.TextSize=FS+1
+local forwardTPBtn=makeButton(tpPage,("Forward TP (%d)"):format(FORWARD_TP_DISTANCE),0,28+BH+8,BW,BH,Color3.fromRGB(0,120,200))
+local autoReturnBtn=makeButton(tpPage,"Auto Return: OFF",0,28+(BH+8)*2,BW,BH,Color3.fromRGB(70,70,80))
+local tweenSliderY=28+(BH+8)*2+BH+8
+local tweenSlider=makeSlider(tpPage,tweenSliderY,("Tween Speed: %d"):format(SAVED_CONFIG.currentSpeed or 200),SAVED_CONFIG.currentSpeed or 200)
+
+local togglePage=tabPages["Toggles"]
+local TOGGLE_TOP=2
+local TOGGLE_STEP=BH+GAP
+local togglesCount=6
+local noclipBtn=makeButton(togglePage,"Noclip: OFF",0,TOGGLE_TOP+TOGGLE_STEP*0,BW,BH,Color3.fromRGB(70,70,80))
+local infiniteJumpBtn=makeButton(togglePage,"Inf Jump: OFF",0,TOGGLE_TOP+TOGGLE_STEP*1,BW,BH,Color3.fromRGB(70,70,80))
+local invisibleBtn=makeButton(togglePage,"Invisible: OFF",0,TOGGLE_TOP+TOGGLE_STEP*2,BW,BH,Color3.fromRGB(70,70,80))
+local noGravityBtn=makeButton(togglePage,"No Gravity: OFF",0,TOGGLE_TOP+TOGGLE_STEP*3,BW,BH,Color3.fromRGB(70,70,80))
+local autoGrabBtn=makeButton(togglePage,"Auto Grab: OFF",0,TOGGLE_TOP+TOGGLE_STEP*4,BW,BH,Color3.fromRGB(70,70,80))
+local optimizerBtn=makeButton(togglePage,"Optimizer: OFF",0,TOGGLE_TOP+TOGGLE_STEP*5,BW,BH,Color3.fromRGB(70,70,80))
+local afterTogglesY=TOGGLE_TOP+TOGGLE_STEP*togglesCount+8
+local wsSlider=makeSlider(togglePage,afterTogglesY,("WalkSpeed: %d"):format(SAVED_CONFIG.currentWalkSpeed or 30),SAVED_CONFIG.currentWalkSpeed or 30)
+local grabRadiusSliderY=afterTogglesY+SLIDER_BLOCK_H+SLIDER_GAP
+local grabRadiusSlider=makeSlider(togglePage,grabRadiusSliderY,("Grab Radius: %d"):format(SAVED_CONFIG.currentGrabRadius or 20),SAVED_CONFIG.currentGrabRadius or 20)
+local bottomButtonsY=grabRadiusSliderY+SLIDER_BLOCK_H+6
+local openGrabWindowBtn=makeButton(togglePage,"Open Grab Window",0,bottomButtonsY,BW,BH,Color3.fromRGB(150,90,200))
+local resetConfigBtn=makeButton(togglePage,"Reset Config",0,bottomButtonsY+BH+GAP,BW,BH,Color3.fromRGB(200,60,60))
+
+local grabWindow=Instance.new("Frame")
+grabWindow.Size=UDim2.new(0,230,0,320)
+grabWindow.Position=UDim2.new(0.5,-350,0.5,-160)
+grabWindow.BackgroundColor3=Color3.fromRGB(35,35,42)
+grabWindow.BorderSizePixel=0
+grabWindow.Active=true
+grabWindow.Visible=false
+grabWindow.Parent=screenGui
+
+local grabWindowCorner=Instance.new("UICorner")
+grabWindowCorner.CornerRadius=UDim.new(0,8)
+grabWindowCorner.Parent=grabWindow
+
+local grabTitleBar=Instance.new("Frame")
+grabTitleBar.Size=UDim2.new(1,0,0,24)
+grabTitleBar.BackgroundColor3=Color3.fromRGB(150,90,200)
+grabTitleBar.BorderSizePixel=0
+grabTitleBar.Parent=grabWindow
+
+local grabTitleCorner=Instance.new("UICorner")
+grabTitleCorner.CornerRadius=UDim.new(0,8)
+grabTitleCorner.Parent=grabTitleBar
+
+local grabTitleLabel=Instance.new("TextLabel")
+grabTitleLabel.Size=UDim2.new(1,-36,1,0)
+grabTitleLabel.Position=UDim2.new(0,8,0,0)
+grabTitleLabel.BackgroundTransparency=1
+grabTitleLabel.Text="Grab Settings"
+grabTitleLabel.TextColor3=Color3.new(1,1,1)
+grabTitleLabel.TextXAlignment=Enum.TextXAlignment.Left
+grabTitleLabel.Font=Enum.Font.GothamBold
+grabTitleLabel.TextSize=FS
+grabTitleLabel.Parent=grabTitleBar
+
+local grabCloseBtn=Instance.new("TextButton")
+grabCloseBtn.Size=UDim2.new(0,20,0,20)
+grabCloseBtn.Position=UDim2.new(1,-24,0,2)
+grabCloseBtn.BackgroundColor3=Color3.fromRGB(200,60,60)
+grabCloseBtn.BorderSizePixel=0
+grabCloseBtn.Text="X"
+grabCloseBtn.TextColor3=Color3.new(1,1,1)
+grabCloseBtn.Font=Enum.Font.GothamBold
+grabCloseBtn.TextSize=11
+grabCloseBtn.Parent=grabTitleBar
+
+local closeBtnCorner=Instance.new("UICorner")
+closeBtnCorner.CornerRadius=UDim.new(0,5)
+closeBtnCorner.Parent=grabCloseBtn
+
+grabCloseBtn.MouseButton1Click:Connect(function() grabWindow.Visible=false end)
+
+local grabModeTitle=Instance.new("TextLabel")
+grabModeTitle.Size=UDim2.new(0,210,0,16)
+grabModeTitle.Position=UDim2.new(0,6,0,30)
+grabModeTitle.BackgroundTransparency=1
+grabModeTitle.Text="Grab Mode:"
+grabModeTitle.TextColor3=Color3.fromRGB(200,200,210)
+grabModeTitle.Font=Enum.Font.GothamBold
+grabModeTitle.TextSize=FS
+grabModeTitle.TextXAlignment=Enum.TextXAlignment.Left
+grabModeTitle.Parent=grabWindow
+
+local grabModeAllBtn=makeButton(grabWindow,"All",6,48,105,26,Color3.fromRGB(0,180,120))
+local grabModeTargetBtn=makeButton(grabWindow,"Target",117,48,105,26,Color3.fromRGB(70,70,80))
+
+local targetDisplayLabel=Instance.new("TextLabel")
+targetDisplayLabel.Size=UDim2.new(1,-12,0,22)
+targetDisplayLabel.Position=UDim2.new(0,6,0,80)
+targetDisplayLabel.BackgroundColor3=Color3.fromRGB(45,45,52)
+targetDisplayLabel.BorderSizePixel=0
+targetDisplayLabel.Text="Target: (未選択)"
+targetDisplayLabel.TextColor3=Color3.fromRGB(180,180,190)
+targetDisplayLabel.Font=Enum.Font.GothamBold
+targetDisplayLabel.TextSize=FS
+targetDisplayLabel.Parent=grabWindow
+
+local targetDisplayCorner=Instance.new("UICorner")
+targetDisplayCorner.CornerRadius=UDim.new(0,5)
+targetDisplayCorner.Parent=targetDisplayLabel
+
+local scanTargetsBtn=makeButton(grabWindow,"Scan",6,108,105,26,Color3.fromRGB(0,120,200))
+local clearTargetBtn=makeButton(grabWindow,"Clear",117,108,105,26,Color3.fromRGB(70,70,80))
+
+local targetListFrame=Instance.new("ScrollingFrame")
+targetListFrame.Size=UDim2.new(1,-12,1,-146)
+targetListFrame.Position=UDim2.new(0,6,0,142)
+targetListFrame.BackgroundColor3=Color3.fromRGB(45,45,52)
+targetListFrame.BorderSizePixel=0
+targetListFrame.ScrollBarThickness=5
+targetListFrame.ScrollBarImageColor3=Color3.fromRGB(0,180,120)
+targetListFrame.CanvasSize=UDim2.new(0,0,0,0)
+targetListFrame.AutomaticCanvasSize=Enum.AutomaticSize.Y
+targetListFrame.Parent=grabWindow
+
+local targetListCorner=Instance.new("UICorner")
+targetListCorner.CornerRadius=UDim.new(0,5)
+targetListCorner.Parent=targetListFrame
+
+local listLayout=Instance.new("UIListLayout")
+listLayout.SortOrder=Enum.SortOrder.LayoutOrder
+listLayout.Padding=UDim.new(0,3)
+listLayout.Parent=targetListFrame
+
+local listPadding=Instance.new("UIPadding")
+listPadding.PaddingLeft=UDim.new(0,4)
+listPadding.PaddingRight=UDim.new(0,4)
+listPadding.PaddingTop=UDim.new(0,4)
+listPadding.PaddingBottom=UDim.new(0,4)
+listPadding.Parent=targetListFrame
+
+local statusLabel=Instance.new("TextLabel")
+statusLabel.Size=UDim2.new(1,-12,0,14)
+statusLabel.Position=UDim2.new(0,6,1,-18)
+statusLabel.BackgroundTransparency=1
+statusLabel.Text=""
+statusLabel.TextColor3=Color3.fromRGB(180,180,190)
+statusLabel.Font=Enum.Font.Gotham
+statusLabel.TextSize=FS_SMALL
+statusLabel.TextXAlignment=Enum.TextXAlignment.Left
+statusLabel.Parent=mainFrame
+
+local invisBadge=Instance.new("Frame")
+invisBadge.Size=UDim2.new(0,100,0,28)
+invisBadge.Position=UDim2.new(1,-110,0,8)
+invisBadge.BackgroundColor3=Color3.fromRGB(0,180,220)
+invisBadge.BackgroundTransparency=0.15
+invisBadge.BorderSizePixel=0
+invisBadge.Visible=false
+invisBadge.Parent=screenGui
+
+local badgeCorner=Instance.new("UICorner")
+badgeCorner.CornerRadius=UDim.new(0,14)
+badgeCorner.Parent=invisBadge
+
+local badgeLabel=Instance.new("TextLabel")
+badgeLabel.Size=UDim2.new(1,0,1,0)
+badgeLabel.BackgroundTransparency=1
+badgeLabel.Text="INVISIBLE"
+badgeLabel.TextColor3=Color3.new(1,1,1)
+badgeLabel.Font=Enum.Font.GothamBold
+badgeLabel.TextSize=10
+badgeLabel.Parent=invisBadge
+
+-- ★ エクスポート
+_G.MROX=_G.MROX or {}
+local M=_G.MROX
+M.Players=Players
+M.UserInputService=UserInputService
+M.RunService=RunService
+M.ReplicatedStorage=ReplicatedStorage
+M.Lighting=Lighting
+M.player=player
+M.playerGui=playerGui
+M.IS_MOBILE=IS_MOBILE
+M.IS_TABLET=IS_TABLET
+M.IS_PC=IS_PC
+M.DEVICE_TYPE=DEVICE_TYPE
+M.UI_WIDTH=UI_WIDTH
+M.UI_HEIGHT=UI_HEIGHT
+M.BW=BW
+M.BH=BH
+M.GAP=GAP
+M.FS=FS
+M.FS_SMALL=FS_SMALL
+M.SLIDER_BLOCK_H=SLIDER_BLOCK_H
+M.SLIDER_GAP=SLIDER_GAP
+M.HAS_FILESYSTEM=HAS_FILESYSTEM
+M.getConfigPath=getConfigPath
+M.DEFAULT_CONFIG=DEFAULT_CONFIG
+M.SAVED_CONFIG=SAVED_CONFIG
+M.screenGui=screenGui
+M.mainFrame=mainFrame
+M.minimizedFrame=minimizedFrame
+M.mroxBtn=mroxBtn
+M.minimizeBtn=minimizeBtn
+M.grabWindow=grabWindow
+M.grabCloseBtn=grabCloseBtn
+M.tpPage=tpPage
+M.togglePage=togglePage
+M.tweenBtn=tweenBtn
+M.instantBtn=instantBtn
+M.teleportBtn=teleportBtn
+M.forwardTPBtn=forwardTPBtn
+M.autoReturnBtn=autoReturnBtn
+M.noclipBtn=noclipBtn
+M.infiniteJumpBtn=infiniteJumpBtn
+M.invisibleBtn=invisibleBtn
+M.noGravityBtn=noGravityBtn
+M.autoGrabBtn=autoGrabBtn
+M.optimizerBtn=optimizerBtn
+M.openGrabWindowBtn=openGrabWindowBtn
+M.resetConfigBtn=resetConfigBtn
+M.grabModeAllBtn=grabModeAllBtn
+M.grabModeTargetBtn=grabModeTargetBtn
+M.scanTargetsBtn=scanTargetsBtn
+M.clearTargetBtn=clearTargetBtn
+M.tweenSlider=tweenSlider
+M.wsSlider=wsSlider
+M.grabRadiusSlider=grabRadiusSlider
+M.statusLabel=statusLabel
+M.invisBadge=invisBadge
+M.badgeLabel=badgeLabel
+M.targetDisplayLabel=targetDisplayLabel
+M.targetListFrame=targetListFrame
+M.switchTab=switchTab
+M.SPEED_MIN=SPEED_MIN
+M.SPEED_MAX=SPEED_MAX
+M.WALKSPEED_MIN=WALKSPEED_MIN
+M.WALKSPEED_MAX=WALKSPEED_MAX
+M.GRAB_RADIUS_MIN=GRAB_RADIUS_MIN
+M.GRAB_RADIUS_MAX=GRAB_RADIUS_MAX
+M.FORWARD_TP_DISTANCE=FORWARD_TP_DISTANCE
