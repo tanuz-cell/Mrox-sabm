@@ -506,7 +506,7 @@ task.spawn(function()
 end)
 
 -- ============================================================
--- Optimizer (強化版)
+-- Optimizer (超軽量化 / FFlags効果をスクリプトで再現)
 -- ============================================================
 local optimizerConn:RBXScriptConnection?=nil
 local optimizerRestoreList:{{obj:Instance,prop:string,val:any}}={}
@@ -517,109 +517,96 @@ local function isCharacterDescendant(desc:Instance):boolean
 	return ancestorModel~=nil and ancestorModel:FindFirstChildOfClass("Humanoid")~=nil
 end
 
+local function pushRestore(obj:Instance,prop:string,val:any)
+	optimizerRestoreList[#optimizerRestoreList+1]={obj=obj,prop=prop,val=val}
+end
+
 local function applyOptimizer()
 	if not optimizerEnabled then return end
 	pcall(function()
 		-- Lighting
-		if optimizerSaved.ShadowSoftness==nil then
-			optimizerSaved.ShadowSoftness=Lighting.ShadowSoftness
-		end
+		if optimizerSaved.ShadowSoftness==nil then optimizerSaved.ShadowSoftness=Lighting.ShadowSoftness end
 		Lighting.ShadowSoftness=0
-		if optimizerSaved.GlobalShadows==nil then
-			optimizerSaved.GlobalShadows=Lighting.GlobalShadows
-		end
+		if optimizerSaved.GlobalShadows==nil then optimizerSaved.GlobalShadows=Lighting.GlobalShadows end
 		Lighting.GlobalShadows=false
-		if optimizerSaved.FogEnd==nil then
-			optimizerSaved.FogEnd=Lighting.FogEnd
-		end
+		if optimizerSaved.FogEnd==nil then optimizerSaved.FogEnd=Lighting.FogEnd end
 		Lighting.FogEnd=100000
-		-- Post-processing effects
+		if optimizerSaved.Brightness==nil then optimizerSaved.Brightness=Lighting.Brightness end
+		Lighting.Brightness=1
+		if optimizerSaved.ExposureCompensation==nil then optimizerSaved.ExposureCompensation=Lighting.ExposureCompensation end
+		Lighting.ExposureCompensation=0
 		for _,effect in ipairs(Lighting:GetChildren()) do
 			if effect:IsA("BlurEffect") or effect:IsA("BloomEffect") or effect:IsA("DepthOfFieldEffect") or effect:IsA("SunRaysEffect") or effect:IsA("ColorCorrectionEffect") then
-				if optimizerSaved[effect.Name]==nil then
-					optimizerSaved[effect.Name]=effect.Enabled
-				end
+				if optimizerSaved[effect.Name]==nil then optimizerSaved[effect.Name]=effect.Enabled end
 				effect.Enabled=false
 			end
 		end
 		-- Atmosphere / Sky
 		for _,desc in ipairs(Lighting:GetDescendants()) do
 			if desc:IsA("Atmosphere") then
-				if optimizerSaved[desc:GetFullName().."_Density"]==nil then
-					optimizerSaved[desc:GetFullName().."_Density"]=desc.Density
-				end
+				local dk=desc:GetFullName().."_Density"
+				local hk=desc:GetFullName().."_Haze"
+				if optimizerSaved[dk]==nil then optimizerSaved[dk]=desc.Density end
 				desc.Density=0
-				if optimizerSaved[desc:GetFullName().."_Haze"]==nil then
-					optimizerSaved[desc:GetFullName().."_Haze"]=desc.Haze
-				end
+				if optimizerSaved[hk]==nil then optimizerSaved[hk]=desc.Haze end
 				desc.Haze=0
 			elseif desc:IsA("Sky") then
-				if optimizerSaved[desc:GetFullName().."_StarCount"]==nil then
-					optimizerSaved[desc:GetFullName().."_StarCount"]=desc.StarCount
+				for _,prop in ipairs({"StarCount","MoonAngularSize","SunAngularSize"}) do
+					local key=desc:GetFullName().."_"..prop
+					if optimizerSaved[key]==nil then optimizerSaved[key]=(desc::any)[prop] end
+					(desc::any)[prop]=0
 				end
-				desc.StarCount=0
-				if optimizerSaved[desc:GetFullName().."_MoonAngularSize"]==nil then
-					optimizerSaved[desc:GetFullName().."_MoonAngularSize"]=desc.MoonAngularSize
-				end
-				desc.MoonAngularSize=0
-				if optimizerSaved[desc:GetFullName().."_SunAngularSize"]==nil then
-					optimizerSaved[desc:GetFullName().."_SunAngularSize"]=desc.SunAngularSize
-				end
-				desc.SunAngularSize=0
 			end
 		end
 		-- Workspace effects
 		for _,desc in ipairs(workspace:GetDescendants()) do
 			if desc:IsA("ParticleEmitter") or desc:IsA("Trail") or desc:IsA("Beam") or desc:IsA("Fire") or desc:IsA("Smoke") or desc:IsA("Sparkles") then
-				if not isCharacterDescendant(desc) then
-					if desc:IsA("ParticleEmitter") or desc:IsA("Trail") or desc:IsA("Beam") or desc:IsA("Fire") or desc:IsA("Smoke") or desc:IsA("Sparkles") then
-						if desc.Enabled then
-							optimizerRestoreList[#optimizerRestoreList+1]={obj=desc,prop="Enabled",val=true}
-							desc.Enabled=false
-						end
-					end
+				if not isCharacterDescendant(desc) and desc.Enabled then
+					pushRestore(desc,"Enabled",true)
+					desc.Enabled=false
 				end
 			elseif desc:IsA("Highlight") then
-				if not isCharacterDescendant(desc) then
-					if desc.Enabled then
-						optimizerRestoreList[#optimizerRestoreList+1]={obj=desc,prop="Enabled",val=true}
-						desc.Enabled=false
-					end
+				if not isCharacterDescendant(desc) and desc.Enabled then
+					pushRestore(desc,"Enabled",true)
+					desc.Enabled=false
 				end
 			elseif desc:IsA("Decal") or desc:IsA("Texture") then
-				if not isCharacterDescendant(desc) then
-					if desc.Transparency<1 then
-						optimizerRestoreList[#optimizerRestoreList+1]={obj=desc,prop="Transparency",val=desc.Transparency}
-						desc.Transparency=1
-					end
+				if not isCharacterDescendant(desc) and desc.Transparency<1 then
+					pushRestore(desc,"Transparency",desc.Transparency)
+					desc.Transparency=1
 				end
 			elseif desc:IsA("Light") then
-				if not isCharacterDescendant(desc) then
-					if desc.Shadows then
-						optimizerRestoreList[#optimizerRestoreList+1]={obj=desc,prop="Shadows",val=true}
-						desc.Shadows=false
-					end
+				if not isCharacterDescendant(desc) and desc.Shadows then
+					pushRestore(desc,"Shadows",true)
+					desc.Shadows=false
 				end
 			elseif desc:IsA("Sound") then
-				if not isCharacterDescendant(desc) then
-					if desc.Volume>0 and desc.Looped then
-						optimizerRestoreList[#optimizerRestoreList+1]={obj=desc,prop="Volume",val=desc.Volume}
-						desc.Volume=0
-					end
+				if not isCharacterDescendant(desc) and desc.Volume>0 and desc.Looped then
+					pushRestore(desc,"Volume",desc.Volume)
+					desc.Volume=0
 				end
 			elseif desc:IsA("SurfaceAppearance") then
-				if not isCharacterDescendant(desc) then
-					if desc.AlphaMode~=Enum.AlphaMode.Overlay then
-						optimizerRestoreList[#optimizerRestoreList+1]={obj=desc,prop="AlphaMode",val=desc.AlphaMode}
-						desc.AlphaMode=Enum.AlphaMode.Overlay
+				if not isCharacterDescendant(desc) and desc.AlphaMode~=Enum.AlphaMode.Overlay then
+					pushRestore(desc,"AlphaMode",desc.AlphaMode)
+					desc.AlphaMode=Enum.AlphaMode.Overlay
+				end
+			elseif desc:IsA("Animator") then
+				if not isCharacterDescendant(desc) and desc:FindFirstAncestorOfClass("Humanoid")==nil then
+					if desc.Enabled then
+						pushRestore(desc,"Enabled",true)
+						desc.Enabled=false
 					end
 				end
 			end
 		end
-		-- Terrain water reflection
+		-- Terrain water
 		pcall(function()
 			local terrain=workspace:FindFirstChildOfClass("Terrain")
 			if terrain then
+				if optimizerSaved.WaterReflectance==nil then optimizerSaved.WaterReflectance=terrain.WaterReflectance end
+				if optimizerSaved.WaterTransparency==nil then optimizerSaved.WaterTransparency=terrain.WaterTransparency end
+				if optimizerSaved.WaterWaveSize==nil then optimizerSaved.WaterWaveSize=terrain.WaterWaveSize end
+				if optimizerSaved.WaterWaveSpeed==nil then optimizerSaved.WaterWaveSpeed=terrain.WaterWaveSpeed end
 				terrain.WaterReflectance=0
 				terrain.WaterTransparency=1
 				terrain.WaterWaveSize=0
@@ -628,12 +615,10 @@ local function applyOptimizer()
 		end)
 		-- Render quality
 		pcall(function()
-			local settings=settings()
-			if settings and settings.Rendering then
-				if optimizerSaved.QualityLevel==nil then
-					optimizerSaved.QualityLevel=settings.Rendering.QualityLevel
-				end
-				settings.Rendering.QualityLevel=1
+			local s=settings()
+			if s and s.Rendering then
+				if optimizerSaved.QualityLevel==nil then optimizerSaved.QualityLevel=s.Rendering.QualityLevel end
+				s.Rendering.QualityLevel=1
 			end
 		end)
 	end)
@@ -641,57 +626,45 @@ end
 
 local function restoreOptimizer()
 	pcall(function()
-		if optimizerSaved.ShadowSoftness then
-			Lighting.ShadowSoftness=optimizerSaved.ShadowSoftness
-		end
-		if optimizerSaved.GlobalShadows~=nil then
-			Lighting.GlobalShadows=optimizerSaved.GlobalShadows
-		else
-			Lighting.GlobalShadows=true
-		end
-		if optimizerSaved.FogEnd then
-			Lighting.FogEnd=optimizerSaved.FogEnd
-		end
+		if optimizerSaved.ShadowSoftness then Lighting.ShadowSoftness=optimizerSaved.ShadowSoftness end
+		if optimizerSaved.GlobalShadows~=nil then Lighting.GlobalShadows=optimizerSaved.GlobalShadows else Lighting.GlobalShadows=true end
+		if optimizerSaved.FogEnd then Lighting.FogEnd=optimizerSaved.FogEnd end
+		if optimizerSaved.Brightness then Lighting.Brightness=optimizerSaved.Brightness end
+		if optimizerSaved.ExposureCompensation then Lighting.ExposureCompensation=optimizerSaved.ExposureCompensation end
 		for _,effect in ipairs(Lighting:GetChildren()) do
-			if optimizerSaved[effect.Name]~=nil then
-				effect.Enabled=optimizerSaved[effect.Name]
-			end
+			if optimizerSaved[effect.Name]~=nil then effect.Enabled=optimizerSaved[effect.Name] end
 		end
 		for _,desc in ipairs(Lighting:GetDescendants()) do
 			if desc:IsA("Atmosphere") then
-				local dKey=desc:GetFullName().."_Density"
-				if optimizerSaved[dKey]~=nil then desc.Density=optimizerSaved[dKey] end
-				local hKey=desc:GetFullName().."_Haze"
-				if optimizerSaved[hKey]~=nil then desc.Haze=optimizerSaved[hKey] end
+				local dk=desc:GetFullName().."_Density"
+				local hk=desc:GetFullName().."_Haze"
+				if optimizerSaved[dk]~=nil then desc.Density=optimizerSaved[dk] end
+				if optimizerSaved[hk]~=nil then desc.Haze=optimizerSaved[hk] end
 			elseif desc:IsA("Sky") then
-				local sKey=desc:GetFullName().."_StarCount"
-				if optimizerSaved[sKey]~=nil then desc.StarCount=optimizerSaved[sKey] end
-				local mKey=desc:GetFullName().."_MoonAngularSize"
-				if optimizerSaved[mKey]~=nil then desc.MoonAngularSize=optimizerSaved[mKey] end
-				local sunKey=desc:GetFullName().."_SunAngularSize"
-				if optimizerSaved[sunKey]~=nil then desc.SunAngularSize=optimizerSaved[sunKey] end
+				for _,prop in ipairs({"StarCount","MoonAngularSize","SunAngularSize"}) do
+					local key=desc:GetFullName().."_"..prop
+					if optimizerSaved[key]~=nil then (desc::any)[prop]=optimizerSaved[key] end
+				end
 			end
 		end
 		for i=#optimizerRestoreList,1,-1 do
 			local item=optimizerRestoreList[i]
-			pcall(function()
-				item.obj[item.prop]=item.val
-			end)
+			pcall(function() item.obj[item.prop]=item.val end)
 		end
 		optimizerRestoreList={}
 		pcall(function()
 			local terrain=workspace:FindFirstChildOfClass("Terrain")
 			if terrain then
-				terrain.WaterReflectance=1
-				terrain.WaterTransparency=0
-				terrain.WaterWaveSize=0.15
-				terrain.WaterWaveSpeed=10
+				if optimizerSaved.WaterReflectance then terrain.WaterReflectance=optimizerSaved.WaterReflectance else terrain.WaterReflectance=1 end
+				if optimizerSaved.WaterTransparency then terrain.WaterTransparency=optimizerSaved.WaterTransparency else terrain.WaterTransparency=0 end
+				if optimizerSaved.WaterWaveSize then terrain.WaterWaveSize=optimizerSaved.WaterWaveSize else terrain.WaterWaveSize=0.15 end
+				if optimizerSaved.WaterWaveSpeed then terrain.WaterWaveSpeed=optimizerSaved.WaterWaveSpeed else terrain.WaterWaveSpeed=10 end
 			end
 		end)
 		pcall(function()
-			local settings=settings()
-			if settings and settings.Rendering and optimizerSaved.QualityLevel then
-				settings.Rendering.QualityLevel=optimizerSaved.QualityLevel
+			local s=settings()
+			if s and s.Rendering and optimizerSaved.QualityLevel then
+				s.Rendering.QualityLevel=optimizerSaved.QualityLevel
 			end
 		end)
 	end)
@@ -726,9 +699,7 @@ local function isFinite(n:number):boolean
 end
 
 local function isValidPosition(pos:Vector3):boolean
-	if not(isFinite(pos.X) and isFinite(pos.Y) and isFinite(pos.Z)) then
-		return false
-	end
+	if not(isFinite(pos.X) and isFinite(pos.Y) and isFinite(pos.Z)) then return false end
 	return pos.X>=SAFE_BOUNDS.min.X and pos.X<=SAFE_BOUNDS.max.X and pos.Y>=SAFE_BOUNDS.min.Y and pos.Y<=SAFE_BOUNDS.max.Y and pos.Z>=SAFE_BOUNDS.min.Z and pos.Z<=SAFE_BOUNDS.max.Z
 end
 
@@ -737,9 +708,7 @@ local function makeRayParams():RaycastParams
 	params.FilterType=Enum.RaycastFilterType.Exclude
 	local char=player.Character
 	local list:{Instance}={footMarker}
-	if char then
-		table.insert(list,char)
-	end
+	if char then table.insert(list,char) end
 	params.FilterDescendantsInstances=list
 	params.IgnoreWater=true
 	return params
@@ -857,9 +826,7 @@ local function applyWalkSpeedNow()
 	local char=player.Character
 	if not char then return end
 	local humanoid=char:FindFirstChildOfClass("Humanoid")
-	if humanoid then
-		humanoid.WalkSpeed=currentWalkSpeed
-	end
+	if humanoid then humanoid.WalkSpeed=currentWalkSpeed end
 end
 
 -- ============================================================
@@ -876,22 +843,15 @@ local function setNoclip(enabled:boolean)
 			local char=player.Character
 			if not char then return end
 			for _,part in ipairs(char:GetDescendants()) do
-				if part:IsA("BasePart") then
-					part.CanCollide=false
-				end
+				if part:IsA("BasePart") then part.CanCollide=false end
 			end
 		end)
 	else
-		if noclipConn then
-			noclipConn:Disconnect()
-			noclipConn=nil
-		end
+		if noclipConn then noclipConn:Disconnect();noclipConn=nil end
 		local char=player.Character
 		if char then
 			for _,part in ipairs(char:GetDescendants()) do
-				if part:IsA("BasePart") then
-					part.CanCollide=true
-				end
+				if part:IsA("BasePart") then part.CanCollide=true end
 			end
 		end
 	end
@@ -925,14 +885,8 @@ local function setInfiniteJump(enabled:boolean)
 	infiniteJumpEnabled=enabled
 	refreshToggles()
 	persistConfig()
-	if infiniteJumpConn then
-		infiniteJumpConn:Disconnect()
-		infiniteJumpConn=nil
-	end
-	if infiniteJumpLoopConn then
-		infiniteJumpLoopConn:Disconnect()
-		infiniteJumpLoopConn=nil
-	end
+	if infiniteJumpConn then infiniteJumpConn:Disconnect();infiniteJumpConn=nil end
+	if infiniteJumpLoopConn then infiniteJumpLoopConn:Disconnect();infiniteJumpLoopConn=nil end
 	if enabled then
 		infiniteJumpConn=UserInputService.JumpRequest:Connect(function()
 			doInfiniteJumpVelocity()
@@ -958,14 +912,10 @@ local function applyInvisibleNow()
 			part.LocalTransparencyModifier=0
 			part.Transparency=1
 			part.CastShadow=false
-		elseif part:IsA("Decal") then
-			part.Transparency=1
-		elseif part:IsA("Texture") then
-			part.Transparency=1
-		elseif part:IsA("ParticleEmitter") then
-			part.Enabled=false
-		elseif part:IsA("Trail") then
-			part.Enabled=false
+		elseif part:IsA("Decal") then part.Transparency=1
+		elseif part:IsA("Texture") then part.Transparency=1
+		elseif part:IsA("ParticleEmitter") then part.Enabled=false
+		elseif part:IsA("Trail") then part.Enabled=false
 		end
 	end
 end
@@ -978,14 +928,10 @@ local function restoreVisibleNow()
 			part.LocalTransparencyModifier=0
 			part.Transparency=0
 			part.CastShadow=true
-		elseif part:IsA("Decal") then
-			part.Transparency=0
-		elseif part:IsA("Texture") then
-			part.Transparency=0
-		elseif part:IsA("ParticleEmitter") then
-			part.Enabled=true
-		elseif part:IsA("Trail") then
-			part.Enabled=true
+		elseif part:IsA("Decal") then part.Transparency=0
+		elseif part:IsA("Texture") then part.Transparency=0
+		elseif part:IsA("ParticleEmitter") then part.Enabled=true
+		elseif part:IsA("Trail") then part.Enabled=true
 		end
 	end
 end
@@ -994,14 +940,9 @@ local function setInvisible(enabled:boolean)
 	invisibleEnabled=enabled
 	refreshToggles()
 	persistConfig()
-	if invisEvent then
-		pcall(function() invisEvent:FireServer(enabled) end)
-	end
+	if invisEvent then pcall(function() invisEvent:FireServer(enabled) end) end
 	invisBadge.Visible=enabled
-	if invisibleConn then
-		invisibleConn:Disconnect()
-		invisibleConn=nil
-	end
+	if invisibleConn then invisibleConn:Disconnect();invisibleConn=nil end
 	if enabled then
 		applyInvisibleNow()
 		invisibleConn=RunService.Heartbeat:Connect(function()
@@ -1024,14 +965,8 @@ local function setNoGravity(enabled:boolean)
 	noGravityEnabled=enabled
 	refreshToggles()
 	persistConfig()
-	if noGravityConn then
-		noGravityConn:Disconnect()
-		noGravityConn=nil
-	end
-	if noGravityJumpRequestConn then
-		noGravityJumpRequestConn:Disconnect()
-		noGravityJumpRequestConn=nil
-	end
+	if noGravityConn then noGravityConn:Disconnect();noGravityConn=nil end
+	if noGravityJumpRequestConn then noGravityJumpRequestConn:Disconnect();noGravityJumpRequestConn=nil end
 	if enabled then
 		local char=player.Character
 		if not char then
@@ -1081,9 +1016,7 @@ local function setNoGravity(enabled:boolean)
 				r.AssemblyLinearVelocity=Vector3.new(vel.X,0,vel.Z)
 			end
 			disableDangerStates(h)
-			if h.Health<h.MaxHealth then
-				h.Health=h.MaxHealth
-			end
+			if h.Health<h.MaxHealth then h.Health=h.MaxHealth end
 		end)
 		setStatus("No Gravity ON (高度維持・ジャンプ可)",Color3.fromRGB(0,140,220))
 	else
@@ -1093,19 +1026,11 @@ local function setNoGravity(enabled:boolean)
 			if humanoid then
 				if noGravitySavedMaxHealth then
 					humanoid.MaxHealth=noGravitySavedMaxHealth
-					if humanoid.Health>humanoid.MaxHealth then
-						humanoid.Health=humanoid.MaxHealth
-					end
+					if humanoid.Health>humanoid.MaxHealth then humanoid.Health=humanoid.MaxHealth end
 				end
-				if noGravitySavedWalkSpeed then
-					humanoid.WalkSpeed=noGravitySavedWalkSpeed
-				end
-				if noGravitySavedJumpPower then
-					humanoid.JumpPower=noGravitySavedJumpPower
-				end
-				if noGravitySavedJumpHeight then
-					humanoid.JumpHeight=noGravitySavedJumpHeight
-				end
+				if noGravitySavedWalkSpeed then humanoid.WalkSpeed=noGravitySavedWalkSpeed end
+				if noGravitySavedJumpPower then humanoid.JumpPower=noGravitySavedJumpPower end
+				if noGravitySavedJumpHeight then humanoid.JumpHeight=noGravitySavedJumpHeight end
 				restoreStates(humanoid)
 			end
 		end
@@ -1127,9 +1052,7 @@ local function getPromptPart(prompt:ProximityPrompt):BasePart?
 	local parent=prompt.Parent
 	if not parent then return nil end
 	if parent:IsA("BasePart") then return parent end
-	if parent:IsA("Model") then
-		return parent.PrimaryPart or parent:FindFirstChildWhichIsA("BasePart")
-	end
+	if parent:IsA("Model") then return parent.PrimaryPart or parent:FindFirstChildWhichIsA("BasePart") end
 	if parent:IsA("Attachment") then
 		local pp=parent.Parent
 		if pp and pp:IsA("BasePart") then return pp end
@@ -1178,7 +1101,7 @@ local function isOwnPlot(plot:Instance):boolean
 	return false
 end
 
--- ★ 自分のPlotを取得
+-- ★ 自分のPlot取得
 local function getOwnPlot():Model?
 	local plotsFolder=workspace:FindFirstChild("Plots")
 	if not plotsFolder then return nil end
@@ -1190,29 +1113,21 @@ local function getOwnPlot():Model?
 	return nil
 end
 
--- ★ 自分の基地の収集ゾーン座標を取得
--- 収集ゾーン = 自分のPlot内で「Collect」「収集」系のProximityPrompt or 指定パーツ
+-- ★ 自分の基地の収集ゾーン座標を取得(日本語「コレクトゾーン」対応)
 local function getOwnCollectZonePosition():Vector3?
 	local ownPlot=getOwnPlot()
 	if not ownPlot then return nil end
-	-- 1) "Collect" / "Collect All" 系のプロンプトを探す
-	for _,desc in ipairs(ownPlot:GetDescendants()) do
-		if desc:IsA("ProximityPrompt") and desc.Enabled then
-			local at=desc.ActionText
-			if at=="Collect" or at=="Collect All" or at=="収集" or at:find("Collect") or at:find("収集") then
-				local part=getPromptPart(desc)
-				if part then return part.Position end
-			end
-		end
-	end
-	-- 2) "CollectZone" / "Collection" / "GatherZone" 系の名前のパーツ/モデル
-	local namePatterns={"CollectZone","Collection","GatherZone","CollectArea","CollectionZone","収集ゾーン","Collect"}
+
+	-- 1) 名前パターン(日本語含む)
+	local namePatterns={
+		"コレクトゾーン","コレクト","CollectZone","CollectionZone","GatherZone",
+		"CollectArea","Collect","Collection","Gather","収集","収集ゾーン",
+	}
+	-- まずBasePart / Model の名前で探す
 	for _,desc in ipairs(ownPlot:GetDescendants()) do
 		if desc:IsA("BasePart") then
 			for _,pat in ipairs(namePatterns) do
-				if desc.Name:find(pat) then
-					return desc.Position
-				end
+				if desc.Name:find(pat) then return desc.Position end
 			end
 		elseif desc:IsA("Model") then
 			for _,pat in ipairs(namePatterns) do
@@ -1221,19 +1136,55 @@ local function getOwnCollectZonePosition():Vector3?
 					if primary then return primary.Position end
 				end
 			end
+		elseif desc:IsA("SurfaceGui") or desc:IsA("BillboardGui") then
+			-- テクスチャ/テキストに「コレクトゾーン」が含まれるUIのAdornee
+			local okText=false
+			pcall(function()
+				for _,child in ipairs(desc:GetDescendants()) do
+					if child:IsA("TextLabel") and (child.Text:find("コレクト") or child.Text:find("Collect")) then
+						okText=true
+						break
+					end
+				end
+			end)
+			if okText then
+				local adornee=(desc::any).Adornee
+				if adornee and adornee:IsA("BasePart") then
+					return adornee.Position
+				end
+				local parentPart=desc.Parent
+				if parentPart and parentPart:IsA("BasePart") then
+					return parentPart.Position
+				end
+			end
 		end
 	end
-	-- 3) "YourBase" の位置をフォールバック
+
+	-- 2) ProximityPrompt(ActionTextがCollect/コレクト/収集/Grab/Pick)
+	for _,desc in ipairs(ownPlot:GetDescendants()) do
+		if desc:IsA("ProximityPrompt") and desc.Enabled then
+			local at=desc.ActionText
+			if at:find("Collect") or at:find("コレクト") or at:find("収集") or at:find("Grab") or at:find("Pick") then
+				local part=getPromptPart(desc)
+				if part then return part.Position end
+			end
+		end
+	end
+
+	-- 3) YourBase の Adornee 位置
 	local sign=ownPlot:FindFirstChild("PlotSign")
 	if sign then
 		local yourBase=sign:FindFirstChild("YourBase")
 		if yourBase and yourBase:IsA("BillboardGui") then
 			local adornee=yourBase.Adornee
-			if adornee and adornee:IsA("BasePart") then
-				return adornee.Position
-			end
+			if adornee and adornee:IsA("BasePart") then return adornee.Position end
 		end
 	end
+
+	-- 4) Plot の中心(PrimaryPart or 最初のBasePart)
+	local primary=ownPlot.PrimaryPart or ownPlot:FindFirstChildWhichIsA("BasePart")
+	if primary then return primary.Position end
+
 	return nil
 end
 
@@ -1325,10 +1276,7 @@ local function setAutoGrab(enabled:boolean)
 	autoGrabEnabled=enabled
 	refreshToggles()
 	persistConfig()
-	if autoGrabConn then
-		autoGrabConn:Disconnect()
-		autoGrabConn=nil
-	end
+	if autoGrabConn then autoGrabConn:Disconnect();autoGrabConn=nil end
 	if enabled then
 		lastAutoGrabCheck=os.clock()
 		autoGrabConn=RunService.Heartbeat:Connect(function()
@@ -1348,9 +1296,7 @@ end
 
 local function refreshTargetList()
 	for _,child in ipairs(targetListFrame:GetChildren()) do
-		if child:IsA("TextButton") or child:IsA("Frame") then
-			child:Destroy()
-		end
+		if child:IsA("TextButton") or child:IsA("Frame") then child:Destroy() end
 	end
 	detectedTargets={}
 	local all=getAllStealPrompts()
@@ -1400,10 +1346,7 @@ end
 -- テレポート本体
 -- ============================================================
 local function cancelActive()
-	if activeConn then
-		activeConn:Disconnect()
-		activeConn=nil
-	end
+	if activeConn then activeConn:Disconnect();activeConn=nil end
 	isTeleporting=false
 end
 
@@ -1429,9 +1372,7 @@ local function gradualSnapToGround(char:Model,root:BasePart,targetY:number)
 		root.CFrame=CFrame.new(pos,pos+lookDir)
 		root.AssemblyLinearVelocity=Vector3.zero
 		root.AssemblyAngularVelocity=Vector3.zero
-		if step<GROUND_SNAP_STEPS then
-			RunService.Heartbeat:Wait()
-		end
+		if step<GROUND_SNAP_STEPS then RunService.Heartbeat:Wait() end
 	end
 end
 
@@ -1542,9 +1483,7 @@ local function doTweenTeleport(char:Model,root:BasePart,targetPos:Vector3,speed:
 			lastTeleportTime=os.clock()
 			local finalPos=root.Position
 			setStatus(("到着: (%.0f, %.0f, %.0f)"):format(finalPos.X,finalPos.Y,finalPos.Z),Color3.fromRGB(100,220,120))
-			if onComplete then
-				onComplete()
-			end
+			if onComplete then onComplete() end
 		end
 	end)
 	activeConn=conn
@@ -1562,7 +1501,7 @@ local function instantSteal()
 		setStatus("移動できません",Color3.fromRGB(255,100,100))
 		return
 	end
-	-- ★ TP先:自分の基地の収集ゾーンを優先、なければspawnPosition
+	-- ★ TP先:自分の基地の収集ゾーン優先、なければspawnPosition
 	local tpTargetPos:Vector3?=nil
 	local collectPos=getOwnCollectZonePosition()
 	if collectPos then
@@ -1634,7 +1573,6 @@ local function instantSteal()
 				lastTeleportTime=os.clock()
 				return
 			end
-			-- ★ TweenモードならTweenで戻る
 			if currentMode=="Tween" then
 				setStatus("Auto Return (Tween)...",Color3.fromRGB(180,140,255))
 				doTweenTeleport(char,root,originPos,currentSpeed,function()
@@ -1819,9 +1757,7 @@ end)
 openGrabWindowBtn.MouseButton1Click:Connect(function()
 	pcall(function()
 		grabWindow.Visible=not grabWindow.Visible
-		if grabWindow.Visible then
-			refreshTargetList()
-		end
+		if grabWindow.Visible then refreshTargetList() end
 	end)
 end)
 resetConfigBtn.MouseButton1Click:Connect(function()
@@ -1829,9 +1765,7 @@ resetConfigBtn.MouseButton1Click:Connect(function()
 		if HAS_FILESYSTEM then
 			pcall(function()
 				local path=getConfigPath()
-				if delfile and isfile and isfile(path) then
-					delfile(path)
-				end
+				if delfile and isfile and isfile(path) then delfile(path) end
 			end)
 		end
 		_G["MroxSABM_memoryConfig"]=nil
@@ -1981,9 +1915,7 @@ end)
 
 UserInputService.InputEnded:Connect(function(input)
 	if input.UserInputType==Enum.UserInputType.MouseButton1 or input.UserInputType==Enum.UserInputType.Touch then
-		if tweenDragging or wsDragging or grDragging then
-			persistConfig()
-		end
+		if tweenDragging or wsDragging or grDragging then persistConfig() end
 		tweenDragging=false
 		wsDragging=false
 		grDragging=false
@@ -1999,9 +1931,7 @@ pcall(function()
 		lastTeleportTime=0
 		if invisibleEnabled then
 			task.wait(0.2)
-			if invisEvent then
-				pcall(function() invisEvent:FireServer(true) end)
-			end
+			if invisEvent then pcall(function() invisEvent:FireServer(true) end) end
 			applyInvisibleNow()
 		end
 		if noGravityEnabled then
@@ -2015,31 +1945,17 @@ pcall(function()
 		end
 		scheduleSpawnSave(char)
 	end)
-	if player.Character then
-		scheduleSpawnSave(player.Character)
-	end
+	if player.Character then scheduleSpawnSave(player.Character) end
 end)
 
 -- 起動時復元
 pcall(function()
-	if noclipEnabled then
-		task.spawn(function() task.wait(1);setNoclip(true) end)
-	end
-	if infiniteJumpEnabled then
-		task.spawn(function() task.wait(1);setInfiniteJump(true) end)
-	end
-	if invisibleEnabled then
-		task.spawn(function() task.wait(1);setInvisible(true) end)
-	end
-	if noGravityEnabled then
-		task.spawn(function() task.wait(1);setNoGravity(true) end)
-	end
-	if autoGrabEnabled then
-		task.spawn(function() task.wait(1);setAutoGrab(true) end)
-	end
-	if optimizerEnabled then
-		task.spawn(function() task.wait(1);setOptimizer(true) end)
-	end
+	if noclipEnabled then task.spawn(function() task.wait(1);setNoclip(true) end) end
+	if infiniteJumpEnabled then task.spawn(function() task.wait(1);setInfiniteJump(true) end) end
+	if invisibleEnabled then task.spawn(function() task.wait(1);setInvisible(true) end) end
+	if noGravityEnabled then task.spawn(function() task.wait(1);setNoGravity(true) end) end
+	if autoGrabEnabled then task.spawn(function() task.wait(1);setAutoGrab(true) end) end
+	if optimizerEnabled then task.spawn(function() task.wait(1);setOptimizer(true) end) end
 	updateModeButtons()
 	refreshToggles()
 	updateTweenSliderUI(currentSpeed)
