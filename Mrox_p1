@@ -73,13 +73,14 @@ screenGui.IgnoreGuiInset=false
 screenGui.Enabled=true
 screenGui.Parent=playerGui
 
+-- ★ 背景FrameはActive=false(タッチを子に通す)
 local mainFrame=Instance.new("Frame")
 mainFrame.Name="MainFrame"
 mainFrame.Size=UDim2.new(0,UI_WIDTH,0,UI_HEIGHT)
 mainFrame.Position=UDim2.new(0.5,-UI_WIDTH/2,0.5,-UI_HEIGHT/2)
 mainFrame.BackgroundColor3=Color3.fromRGB(35,35,42)
 mainFrame.BorderSizePixel=0
-mainFrame.Active=true
+mainFrame.Active=false
 mainFrame.ClipsDescendants=true
 mainFrame.Visible=true
 mainFrame.ZIndex=2
@@ -89,6 +90,7 @@ local mainCorner=Instance.new("UICorner")
 mainCorner.CornerRadius=UDim.new(0,8)
 mainCorner.Parent=mainFrame
 
+-- ★ titleBarはActive=true(ドラッグ用)
 local titleBar=Instance.new("Frame")
 titleBar.Name="TitleBar"
 titleBar.Size=UDim2.new(1,0,0,24)
@@ -132,6 +134,7 @@ local minCorner=Instance.new("UICorner")
 minCorner.CornerRadius=UDim.new(0,6)
 minCorner.Parent=minimizeBtn
 
+-- ★ minimizedFrameはActive=true(子のmroxBtnにタッチを通すため)
 local minimizedFrame=Instance.new("Frame")
 minimizedFrame.Size=UDim2.new(0,80,0,32)
 minimizedFrame.Position=UDim2.new(0.5,-40,0.5,-16)
@@ -163,12 +166,13 @@ mroxBtn.Active=true
 mroxBtn.ZIndex=11
 mroxBtn.Parent=minimizedFrame
 
+-- ★ tabBarはActive=false(子ボタンにタッチを通す)
 local tabBar=Instance.new("Frame")
 tabBar.Size=UDim2.new(1,-12,0,22)
 tabBar.Position=UDim2.new(0,6,0,28)
 tabBar.BackgroundColor3=Color3.fromRGB(50,50,58)
 tabBar.BorderSizePixel=0
-tabBar.Active=true
+tabBar.Active=false
 tabBar.ZIndex=3
 tabBar.Parent=mainFrame
 
@@ -197,20 +201,22 @@ for i,name in ipairs(TAB_NAMES) do
 	tabButtons[name]=btn
 end
 
+-- ★ pageContainerはActive=false
 local pageContainer=Instance.new("Frame")
 pageContainer.Size=UDim2.new(1,-12,1,-76)
 pageContainer.Position=UDim2.new(0,6,0,54)
 pageContainer.BackgroundTransparency=1
-pageContainer.Active=true
+pageContainer.Active=false
 pageContainer.ZIndex=2
 pageContainer.Parent=mainFrame
 
+-- ★ pageもActive=false
 for _,name in ipairs(TAB_NAMES) do
 	local page=Instance.new("Frame")
 	page.Size=UDim2.new(1,0,1,0)
 	page.Position=UDim2.new(0,0,0,0)
 	page.BackgroundTransparency=1
-	page.Active=true
+	page.Active=false
 	page.Visible=false
 	page.ZIndex=2
 	page.Parent=pageContainer
@@ -379,12 +385,13 @@ perfNote.Active=false
 perfNote.ZIndex=5
 perfNote.Parent=perfPage
 
+-- ★ grabWindowはActive=false(子ボタンにタッチを通す)
 local grabWindow=Instance.new("Frame")
 grabWindow.Size=UDim2.new(0,230,0,320)
 grabWindow.Position=UDim2.new(0.5,-350,0.5,-160)
 grabWindow.BackgroundColor3=Color3.fromRGB(35,35,42)
 grabWindow.BorderSizePixel=0
-grabWindow.Active=true
+grabWindow.Active=false
 grabWindow.ClipsDescendants=true
 grabWindow.Visible=false
 grabWindow.ZIndex=20
@@ -506,7 +513,7 @@ listPadding.Parent=targetListFrame
 targetListFrame.AutomaticCanvasSize=Enum.AutomaticSize.Y
 
 -- ============================================================
--- ★ Movement パネル(タイトル付き・均等3ボタン)
+-- Movement パネル(タイトル付き・均等3ボタン / Active=false)
 -- ============================================================
 local MOVEMENT_BTN_W=130
 local MOVEMENT_BTN_H=28
@@ -522,7 +529,7 @@ movementPanel.Position=UDim2.new(1,-movementPanelW-10,0.5,-movementPanelH/2)
 movementPanel.BackgroundColor3=Color3.fromRGB(25,25,30)
 movementPanel.BackgroundTransparency=0.25
 movementPanel.BorderSizePixel=0
-movementPanel.Active=true
+movementPanel.Active=false
 movementPanel.ZIndex=50
 movementPanel.Parent=screenGui
 
