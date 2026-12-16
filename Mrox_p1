@@ -73,6 +73,9 @@ screenGui.IgnoreGuiInset=false
 screenGui.Enabled=true
 screenGui.Parent=playerGui
 
+-- ============================================================
+-- メインフレーム
+-- ============================================================
 local mainFrame=Instance.new("Frame")
 mainFrame.Name="MainFrame"
 mainFrame.Size=UDim2.new(0,UI_WIDTH,0,UI_HEIGHT)
@@ -318,6 +321,9 @@ local GRAB_RADIUS_MIN=5
 local GRAB_RADIUS_MAX=100
 local FORWARD_TP_DISTANCE=30
 
+-- ============================================================
+-- Teleport タブ
+-- ============================================================
 local tpPage=tabPages["Teleport"]
 local modeLabel=Instance.new("TextLabel")
 modeLabel.Size=UDim2.new(0,32,0,22)
@@ -340,13 +346,12 @@ tweenBtn.ZIndex=6
 local instantBtn=makeButton(tpPage,"Instant",MODE_BTN_X0+MODE_BTN_W+MODE_BTN_GAP,0,MODE_BTN_W,22,Color3.fromRGB(120,120,130))
 instantBtn.ZIndex=6
 
-local teleportBtn=makeButton(tpPage,"Instant Steal",0,28,BW,BH+4,Color3.fromRGB(0,140,220))
-teleportBtn.TextSize=FS+1
-local forwardTPBtn=makeButton(tpPage,("Forward TP (%d)"):format(FORWARD_TP_DISTANCE),0,28+BH+8,BW,BH,Color3.fromRGB(0,120,200))
-local autoReturnBtn=makeButton(tpPage,"Auto Return: OFF",0,28+(BH+8)*2,BW,BH,Color3.fromRGB(70,70,80))
-local tweenSliderY=28+(BH+8)*2+BH+8
+local tweenSliderY=28
 local tweenSlider=makeSlider(tpPage,tweenSliderY,("Tween Speed: %d"):format(SAVED_CONFIG.currentSpeed or 200),SAVED_CONFIG.currentSpeed or 200)
 
+-- ============================================================
+-- Toggles タブ
+-- ============================================================
 local togglePage=tabPages["Toggles"]
 local TOGGLE_TOP=2
 local TOGGLE_STEP=BH+GAP
@@ -363,6 +368,9 @@ local bottomButtonsY=grabRadiusSliderY+SLIDER_BLOCK_H+6
 local openGrabWindowBtn=makeButton(togglePage,"Open Grab Window",0,bottomButtonsY,BW,BH,Color3.fromRGB(150,90,200))
 local resetConfigBtn=makeButton(togglePage,"Reset Config",0,bottomButtonsY+BH+GAP,BW,BH,Color3.fromRGB(200,60,60))
 
+-- ============================================================
+-- Performance タブ
+-- ============================================================
 local perfPage=tabPages["Performance"]
 local PERF_TOP=2
 local PERF_STEP=BH+GAP
@@ -372,7 +380,7 @@ local perfNote=Instance.new("TextLabel")
 perfNote.Size=UDim2.new(1,0,0,30)
 perfNote.Position=UDim2.new(0,0,0,PERF_TOP+PERF_STEP*2+6)
 perfNote.BackgroundTransparency=1
-perfNote.Text="Optimizer: 軽量化(影/エフェクト/音等)\nUnWalk: キャラのアニメーション停止"
+perfNote.Text="Optimizer: 全体軽量化\nUnWalk: キャラ固定(のっぺり)"
 perfNote.TextColor3=Color3.fromRGB(150,150,160)
 perfNote.Font=Enum.Font.Gotham
 perfNote.TextSize=FS_SMALL
@@ -383,6 +391,9 @@ perfNote.Active=false
 perfNote.ZIndex=5
 perfNote.Parent=perfPage
 
+-- ============================================================
+-- Grab ウィンドウ
+-- ============================================================
 local grabWindow=Instance.new("Frame")
 grabWindow.Size=UDim2.new(0,230,0,320)
 grabWindow.Position=UDim2.new(0.5,-350,0.5,-160)
@@ -509,6 +520,59 @@ listPadding.Parent=targetListFrame
 
 targetListFrame.AutomaticCanvasSize=Enum.AutomaticSize.Y
 
+-- ============================================================
+-- ★ クイックパネル(メニュー外・固定・右側)
+-- ============================================================
+local quickPanel=Instance.new("Frame")
+quickPanel.Name="QuickPanel"
+quickPanel.Size=UDim2.new(0,150,0,200)
+quickPanel.Position=UDim2.new(1,-160,0.5,-100)  -- ★ 右端から10px内側、中央寄り
+quickPanel.BackgroundColor3=Color3.fromRGB(25,25,30)
+quickPanel.BackgroundTransparency=0.25
+quickPanel.BorderSizePixel=0
+quickPanel.Active=false  -- ★ 子ボタンにタッチを通す
+quickPanel.ZIndex=50
+quickPanel.Parent=screenGui
+
+local quickCorner=Instance.new("UICorner")
+quickCorner.CornerRadius=UDim.new(0,8)
+quickCorner.Parent=quickPanel
+
+local quickStroke=Instance.new("UIStroke")
+quickStroke.Color=Color3.fromRGB(0,180,220)
+quickStroke.Thickness=1.5
+quickStroke.Transparency=0.3
+quickStroke.Parent=quickPanel
+
+local QUICK_BTN_W=66
+local QUICK_BTN_H=26
+local QUICK_PAD=6
+
+local quickTitle=Instance.new("TextLabel")
+quickTitle.Size=UDim2.new(1,0,0,16)
+quickTitle.Position=UDim2.new(0,0,0,2)
+quickTitle.BackgroundTransparency=1
+quickTitle.Text="QUICK"
+quickTitle.TextColor3=Color3.fromRGB(0,200,255)
+quickTitle.Font=Enum.Font.GothamBold
+quickTitle.TextSize=FS_SMALL
+quickTitle.Active=false
+quickTitle.ZIndex=51
+quickTitle.Parent=quickPanel
+
+local teleportBtn=makeButton(quickPanel,"Instant Steal",QUICK_PAD,20,QUICK_BTN_W,QUICK_BTN_H,Color3.fromRGB(0,140,220))
+teleportBtn.ZIndex=52
+teleportBtn.TextSize=FS_SMALL
+local forwardTPBtn=makeButton(quickPanel,"Forward TP",QUICK_PAD+QUICK_BTN_W+QUICK_PAD,20,QUICK_BTN_W,QUICK_BTN_H,Color3.fromRGB(0,120,200))
+forwardTPBtn.ZIndex=52
+forwardTPBtn.TextSize=FS_SMALL
+local autoReturnBtn=makeButton(quickPanel,"Auto Return: OFF",QUICK_PAD,20+QUICK_BTN_H+QUICK_PAD,QUICK_BTN_W*2+QUICK_PAD,QUICK_BTN_H,Color3.fromRGB(70,70,80))
+autoReturnBtn.ZIndex=52
+autoReturnBtn.TextSize=FS_SMALL
+
+-- ============================================================
+-- ステータスラベル
+-- ============================================================
 local statusLabel=Instance.new("TextLabel")
 statusLabel.Size=UDim2.new(1,-12,0,14)
 statusLabel.Position=UDim2.new(0,6,1,-18)
@@ -584,6 +648,7 @@ M.grabRadiusSlider=grabRadiusSlider
 M.statusLabel=statusLabel
 M.targetDisplayLabel=targetDisplayLabel
 M.targetListFrame=targetListFrame
+M.quickPanel=quickPanel
 M.switchTab=switchTab
 M.SPEED_MIN=SPEED_MIN
 M.SPEED_MAX=SPEED_MAX
