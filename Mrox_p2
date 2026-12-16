@@ -143,7 +143,7 @@ local hasSpawnPos=false
 local spawnPosLocked=false
 local grabMode=SAVED_CONFIG.grabMode or "All"
 local selectedTargetUid:string?=SAVED_CONFIG.selectedTargetUid
-local detectedTargets:{{uid:string,name:string,pos:Vector3,prompt:ProximityPrompt,plotName:string}}={}
+local detectedTargets:{{uid:string,name:string,pos:Vector3,prompt:ProximityPrompt,plotName:string,earn:string}}={}
 local isMinimized=false
 local optimizerSaved:{[string]:any}={}
 local noGravitySavedMaxHealth:number?=nil
@@ -154,6 +154,12 @@ local noGravityHoldY:number?=nil
 local noGravityJumpRequestConn:RBXScriptConnection?=nil
 local noGravityJumpCooldown=0
 local NO_GRAVITY_JUMP_VELOCITY=50
+
+-- ★ 緑に初めて触れた位置
+local greenTouchPosition:Vector3?=nil
+local greenTouchChar:Model?=nil
+local greenTouchConn:RBXScriptConnection?=nil
+local greenFloorConn:RBXScriptConnection?=nil
 
 -- ============================================================
 -- 定数
@@ -415,9 +421,11 @@ UserInputService.InputEnded:Connect(function(input)
 end)
 
 -- ============================================================
--- Optimizer (超軽量化 + Brainrotアニメ停止)
+-- Optimizer (超軽量化 + DescendantAdded監視)
 -- ============================================================
 local optimizerConn:RBXScriptConnection?=nil
+local optimizerDescConn:RBXScriptConnection?=nil
+local optimizerLightingConn:RBXScriptConnection?=nil
 local optimizerRestoreList:{{obj:Instance,prop:string,val:any}}={}
 
 local function isPlayerCharacterDescendant(desc:Instance):boolean
@@ -432,10 +440,46 @@ local function pushRestore(obj:Instance,prop:string,val:any)
 	optimizerRestoreList[#optimizerRestoreList+1]={obj=obj,prop=prop,val=val}
 end
 
+local function optimizeDescendant(desc:Instance)
+	if not optimizerEnabled then return end
+	local isChar=isPlayerCharacterDescendant(desc)
+	if desc:IsA("ParticleEmitter") then
+		if not isChar then
+			if desc.Enabled then pushRestore(desc,"Enabled",true);desc.Enabled=false end
+			if desc.Rate>0 then pushRestore(desc,"Rate",desc.Rate);desc.Rate=0 end
+			if desc.Lifetime.Max>0 then pushRestore(desc,"Lifetime",desc.Lifetime);desc.Lifetime=NumberRange.new(0,0) end
+		end
+	elseif desc:IsA("Trail") or desc:IsA("Beam") then
+		if not isChar and desc.Enabled then pushRestore(desc,"Enabled",true);desc.Enabled=false end
+	elseif desc:IsA("Fire") or desc:IsA("Smoke") or desc:IsA("Sparkles") then
+		if not isChar and desc.Enabled then pushRestore(desc,"Enabled",true);desc.Enabled=false end
+	elseif desc:IsA("Highlight") then
+		if not isChar and desc.Enabled then pushRestore(desc,"Enabled",true);desc.Enabled=false end
+	elseif desc:IsA("Decal") or desc:IsA("Texture") then
+		if not isChar and desc.Transparency<1 then pushRestore(desc,"Transparency",desc.Transparency);desc.Transparency=1 end
+	elseif desc:IsA("Light") then
+		if not isChar then
+			if desc.Shadows then pushRestore(desc,"Shadows",true);desc.Shadows=false end
+			if desc.Enabled then pushRestore(desc,"Enabled",true);desc.Enabled=false end
+		end
+	elseif desc:IsA("Sound") then
+		if not isChar and desc.Volume>0 then pushRestore(desc,"Volume",desc.Volume);desc.Volume=0 end
+	elseif desc:IsA("SurfaceAppearance") then
+		if not isChar and desc.AlphaMode~=Enum.AlphaMode.Overlay then pushRestore(desc,"AlphaMode",desc.AlphaMode);desc.AlphaMode=Enum.AlphaMode.Overlay end
+	elseif desc:IsA("Animator") then
+		if not isChar and desc.Enabled then pushRestore(desc,"Enabled",true);desc.Enabled=false end
+	elseif desc:IsA("VideoFrame") then
+		if desc.IsPlaying then pushRestore(desc,"IsPlaying",true);desc.IsPlaying=false end
+	elseif desc:IsA("Humanoid") then
+		if not isChar then
+			pcall(function() desc:ChangeState(Enum.HumanoidStateType.Physics) end)
+		end
+	end
+end
+
 local function applyOptimizer()
 	if not optimizerEnabled then return end
 	pcall(function()
-		-- Lighting
 		if optimizerSaved.ShadowSoftness==nil then optimizerSaved.ShadowSoftness=Lighting.ShadowSoftness end
 		Lighting.ShadowSoftness=0
 		if optimizerSaved.GlobalShadows==nil then optimizerSaved.GlobalShadows=Lighting.GlobalShadows end
@@ -456,7 +500,6 @@ local function applyOptimizer()
 				effect.Enabled=false
 			end
 		end
-		-- Atmosphere / Sky / Clouds
 		for _,desc in ipairs(Lighting:GetDescendants()) do
 			if desc:IsA("Atmosphere") then
 				local dk=desc:GetFullName().."_Density"
@@ -492,48 +535,9 @@ local function applyOptimizer()
 				desc.Density=0
 			end
 		end
-		-- Workspace effects + Brainrot animator
 		for _,desc in ipairs(workspace:GetDescendants()) do
-			local isChar=isPlayerCharacterDescendant(desc)
-			if desc:IsA("ParticleEmitter") then
-				if not isChar then
-					if desc.Enabled then pushRestore(desc,"Enabled",true);desc.Enabled=false end
-					if desc.Rate>0 then pushRestore(desc,"Rate",desc.Rate);desc.Rate=0 end
-					if desc.Lifetime.Max>0 then pushRestore(desc,"Lifetime",desc.Lifetime);desc.Lifetime=NumberRange.new(0,0) end
-				end
-			elseif desc:IsA("Trail") or desc:IsA("Beam") then
-				if not isChar and desc.Enabled then pushRestore(desc,"Enabled",true);desc.Enabled=false end
-			elseif desc:IsA("Fire") or desc:IsA("Smoke") or desc:IsA("Sparkles") then
-				if not isChar and desc.Enabled then pushRestore(desc,"Enabled",true);desc.Enabled=false end
-			elseif desc:IsA("Highlight") then
-				if not isChar and desc.Enabled then pushRestore(desc,"Enabled",true);desc.Enabled=false end
-			elseif desc:IsA("Decal") or desc:IsA("Texture") then
-				if not isChar and desc.Transparency<1 then pushRestore(desc,"Transparency",desc.Transparency);desc.Transparency=1 end
-			elseif desc:IsA("Light") then
-				if not isChar then
-					if desc.Shadows then pushRestore(desc,"Shadows",true);desc.Shadows=false end
-					if desc.Enabled then pushRestore(desc,"Enabled",true);desc.Enabled=false end
-				end
-			elseif desc:IsA("Sound") then
-				if not isChar and desc.Volume>0 then pushRestore(desc,"Volume",desc.Volume);desc.Volume=0 end
-			elseif desc:IsA("SurfaceAppearance") then
-				if not isChar and desc.AlphaMode~=Enum.AlphaMode.Overlay then pushRestore(desc,"AlphaMode",desc.AlphaMode);desc.AlphaMode=Enum.AlphaMode.Overlay end
-			elseif desc:IsA("Animator") then
-				-- ★ プレイヤーキャラ以外(ブレインロット)のアニメ停止
-				if not isChar and desc.Enabled then pushRestore(desc,"Enabled",true);desc.Enabled=false end
-			elseif desc:IsA("VideoFrame") then
-				if desc.IsPlaying then pushRestore(desc,"IsPlaying",true);desc.IsPlaying=false end
-			end
+			optimizeDescendant(desc)
 		end
-		-- ★ ブレインロットモデルのHumanoidも状態停止
-		for _,desc in ipairs(workspace:GetDescendants()) do
-			if desc:IsA("Humanoid") and not isPlayerCharacterDescendant(desc) then
-				pcall(function()
-					desc:ChangeState(Enum.HumanoidStateType.Physics)
-				end)
-			end
-		end
-		-- Terrain Water
 		pcall(function()
 			local terrain=workspace:FindFirstChildOfClass("Terrain")
 			if terrain then
@@ -547,7 +551,6 @@ local function applyOptimizer()
 				terrain.WaterWaveSpeed=0
 			end
 		end)
-		-- Render quality
 		pcall(function()
 			local s=settings()
 			if s and s.Rendering then
@@ -623,10 +626,18 @@ local function setOptimizer(enabled:boolean)
 	refreshToggles()
 	persistConfig()
 	if optimizerConn then optimizerConn:Disconnect();optimizerConn=nil end
+	if optimizerDescConn then optimizerDescConn:Disconnect();optimizerDescConn=nil end
+	if optimizerLightingConn then optimizerLightingConn:Disconnect();optimizerLightingConn=nil end
 	if enabled then
 		applyOptimizer()
-		optimizerConn=RunService.Heartbeat:Connect(function()
+		-- ★ 後から追加されるオブジェクトにも適用
+		optimizerDescConn=workspace.DescendantAdded:Connect(function(desc)
 			if not optimizerEnabled then return end
+			optimizeDescendant(desc)
+		end)
+		optimizerLightingConn=Lighting.DescendantAdded:Connect(function(desc)
+			if not optimizerEnabled then return end
+			optimizeDescendant(desc)
 		end)
 		setStatus("Optimizer ON (超軽量化)",Color3.fromRGB(100,200,100))
 	else
@@ -636,38 +647,20 @@ local function setOptimizer(enabled:boolean)
 end
 
 -- ============================================================
--- UnWalk (キャラを「のっぺり」固定)
+-- UnWalk (キャラ固定・全アニメ停止)
 -- ============================================================
 local unwalkConn:RBXScriptConnection?=nil
 local unwalkSavedAnimateDisabled:{[Instance]:boolean}={}
 local unwalkSavedAnimatorEnabled:{[Instance]:boolean}={}
-local unwalkSavedCFrames:{[BasePart]:CFrame}={}
-
--- ★ パーツをTポーズ風に固定するローカルCFrameを計算
-local function applyUnWalkPose(char:Model,humanoid:Humanoid,root:BasePart)
-	local function getPart(name:string):BasePart?
-		return char:FindFirstChild(name)::BasePart?
-	end
-	local torso=getPart("UpperTorso") or getPart("Torso")
-	local rootPart=getPart("HumanoidRootPart") or torso
-	if not rootPart then return end
-	local baseCF=rootPart.CFrame
-	-- R6/R15両対応: パーツをフラットに固定
-	local partsToPose={"Head","UpperTorso","LowerTorso","Torso","LeftUpperArm","LeftLowerArm","LeftHand","RightUpperArm","RightLowerArm","RightHand","LeftUpperLeg","LeftLowerLeg","LeftFoot","RightUpperLeg","RightLowerLeg","RightFoot"}
-	for _,pname in ipairs(partsToPose) do
-		local part=getPart(pname)
-		if part then
-			part.CFrame=baseCF*CFrame.new(0,0,0)
-		end
-	end
-end
+local unwalkSavedMotorStates:{{motor:Motor6D,c0:CFrame,c1:CFrame}}={}
+local unwalkSavedTrackConn:{[Instance]:RBXScriptConnection}={}
 
 local function applyUnWalkNow()
 	local char=player.Character
 	if not char then return end
 	local humanoid=char:FindFirstChildOfClass("Humanoid")
 	if not humanoid then return end
-	-- Animateスクリプト無効化
+	-- Animate無効化
 	local animate=char:FindFirstChild("Animate")
 	if animate and animate:IsA("BaseScript") then
 		if unwalkSavedAnimateDisabled[animate]==nil then unwalkSavedAnimateDisabled[animate]=animate.Disabled end
@@ -681,12 +674,36 @@ local function applyUnWalkNow()
 		pcall(function()
 			for _,track in ipairs(animator:GetPlayingAnimationTracks()) do track:Stop() end
 		end)
+		-- ★ AnimationPlayed監視
+		if unwalkSavedTrackConn[animator]==nil then
+			local c=animator.AnimationPlayed:Connect(function(track)
+				if not unwalkEnabled then return end
+				pcall(function() track:Stop() end)
+			end)
+			unwalkSavedTrackConn[animator]=c
+		end
 	end
-	-- 全Humanoidのアニメーション関連を停止
+	-- Motor6Dを固定(全パーツをTorso基準に固定)
+	pcall(function()
+		for _,motor in ipairs(char:GetDescendants()) do
+			if motor:IsA("Motor6D") then
+				local already=false
+				for _,s in ipairs(unwalkSavedMotorStates) do
+					if s.motor==motor then already=true;break end
+				end
+				if not already then
+					unwalkSavedMotorStates[#unwalkSavedMotorStates+1]={motor=motor,c0=motor.C0,c1=motor.C1}
+				end
+				-- パーツを正位置に固定(腕を下ろした状態)
+				motor.C0=CFrame.new(0,0,0)
+				motor.C1=CFrame.new(0,0,0)
+			end
+		end
+	end)
+	-- Humanoid状態を固定
 	pcall(function()
 		humanoid:ChangeState(Enum.HumanoidStateType.Running)
 	end)
-	-- ★ Tポーズ/フラット固定用のCFrameループは別関数で毎フレーム実行
 end
 
 local function restoreUnWalkNow()
@@ -700,10 +717,26 @@ local function restoreUnWalkNow()
 		unwalkSavedAnimateDisabled[animate]=nil
 	end
 	local animator=humanoid:FindFirstChildOfClass("Animator")
-	if animator and unwalkSavedAnimatorEnabled[animator]~=nil then
-		animator.Enabled=unwalkSavedAnimatorEnabled[animator]
-		unwalkSavedAnimatorEnabled[animator]=nil
+	if animator then
+		if unwalkSavedTrackConn[animator] then
+			unwalkSavedTrackConn[animator]:Disconnect()
+			unwalkSavedTrackConn[animator]=nil
+		end
+		if unwalkSavedAnimatorEnabled[animator]~=nil then
+			animator.Enabled=unwalkSavedAnimatorEnabled[animator]
+			unwalkSavedAnimatorEnabled[animator]=nil
+		end
 	end
+	for i=#unwalkSavedMotorStates,1,-1 do
+		local s=unwalkSavedMotorStates[i]
+		pcall(function()
+			if s.motor and s.motor.Parent then
+				s.motor.C0=s.c0
+				s.motor.C1=s.c1
+			end
+		end)
+	end
+	unwalkSavedMotorStates={}
 end
 
 local function setUnWalk(enabled:boolean)
@@ -740,6 +773,49 @@ local function setUnWalk(enabled:boolean)
 		restoreUnWalkNow()
 		setStatus("UnWalk OFF",Color3.fromRGB(180,180,190))
 	end
+end
+
+-- ============================================================
+-- 緑タッチ検出(Instant StealのTP先)
+-- ============================================================
+local function isGreenPart(part:BasePart):boolean
+	local c=part.Color
+	return c.G>c.R+0.2 and c.G>c.B+0.2
+end
+
+local function setupGreenTouchDetection(char:Model)
+	if greenTouchConn then greenTouchConn:Disconnect();greenTouchConn=nil end
+	if greenFloorConn then greenFloorConn:Disconnect();greenFloorConn=nil end
+	greenTouchPosition=nil
+	greenTouchChar=char
+	-- Touchedイベントで緑パーツ検出
+	greenTouchConn=char.DescendantAdded:Connect(function() end) -- placeholder
+	-- 毎フレームFloorMaterialを監視
+	greenFloorConn=RunService.Heartbeat:Connect(function()
+		if greenTouchPosition then
+			greenFloorConn:Disconnect()
+			greenFloorConn=nil
+			return
+		end
+		if player.Character~=char then return end
+		local humanoid=char:FindFirstChildOfClass("Humanoid")
+		local root=char:FindFirstChild("HumanoidRootPart")::BasePart?
+		if not humanoid or not root then return end
+		if humanoid.FloorMaterial~=Enum.Material.Air then
+			-- 足元のパーツを取得
+			local params=RaycastParams.new()
+			params.FilterType=Enum.RaycastFilterType.Exclude
+			params.FilterDescendantsInstances={char}
+			params.IgnoreWater=true
+			local ray=workspace:Raycast(root.Position,Vector3.new(0,-10,0),params)
+			if ray and ray.Instance and ray.Instance:IsA("BasePart") then
+				if isGreenPart(ray.Instance) then
+					greenTouchPosition=root.Position
+					setStatus("緑ゾーン位置を保存",Color3.fromRGB(100,220,120))
+				end
+			end
+		end
+	end)
 end
 
 -- ============================================================
@@ -1079,70 +1155,40 @@ local function getOwnPlot():Model?
 	return nil
 end
 
-local function getOwnCollectZonePosition():Vector3?
-	local ownPlot=getOwnPlot()
-	if not ownPlot then return nil end
-	local namePatterns={"コレクトゾーン","CollectZone","CollectionZone","GatherZone","CollectArea","CollectionArea","収集ゾーン","収集エリア"}
-	for _,desc in ipairs(ownPlot:GetDescendants()) do
-		if desc:IsA("BasePart") then
-			for _,pat in ipairs(namePatterns) do if desc.Name:find(pat) then return desc.Position end end
-		elseif desc:IsA("Model") then
-			for _,pat in ipairs(namePatterns) do
-				if desc.Name:find(pat) then
-					local primary=desc.PrimaryPart or desc:FindFirstChildWhichIsA("BasePart")
-					if primary then return primary.Position end
-				end
-			end
-		end
-	end
-	for _,desc in ipairs(ownPlot:GetDescendants()) do
-		if desc:IsA("SurfaceGui") or desc:IsA("BillboardGui") then
-			local found=false
-			pcall(function()
+-- ★ ターゲットの稼ぎを抽出
+local function extractEarnText(plot:Instance,part:BasePart,prompt:ProximityPrompt):string
+	-- ObjectTextやBillboardGuiのTextLabelから$xx/sや$xxKを探す
+	local candidates:{{text:string}}={}
+	pcall(function()
+		if prompt.ObjectText~="" then table.insert(candidates,{text=prompt.ObjectText}) end
+	end)
+	pcall(function()
+		for _,desc in ipairs(plot:GetDescendants()) do
+			if desc:IsA("TextLabel") then
+				local t=desc.Text
+				if t:find("%$") then table.insert(candidates,{text=t}) end
+			elseif desc:IsA("BillboardGui") then
 				for _,child in ipairs(desc:GetDescendants()) do
 					if child:IsA("TextLabel") then
 						local t=child.Text
-						if t:find("コレクトゾーン") or t:find("CollectZone") or t:find("収集ゾーン") then
-							found=true;break
-						end
+						if t:find("%$") then table.insert(candidates,{text=t}) end
 					end
 				end
-			end)
-			if found then
-				local adornee=(desc::any).Adornee
-				if adornee and adornee:IsA("BasePart") then return adornee.Position end
-				local parentPart=desc.Parent
-				if parentPart and parentPart:IsA("BasePart") then return parentPart.Position end
 			end
 		end
-	end
-	local bestPart:BasePart?=nil
-	local bestArea=0
-	for _,desc in ipairs(ownPlot:GetDescendants()) do
-		if desc:IsA("BasePart") then
-			local c=desc.Color
-			if c.G>c.R+0.2 and c.G>c.B+0.2 then
-				local area=desc.Size.X*desc.Size.Z
-				if area>bestArea then bestArea=area;bestPart=desc end
-			end
+	end)
+	-- 一番$を含む短いテキストを採用
+	local best=""
+	for _,c in ipairs(candidates) do
+		if c.text:find("%$") then
+			if best=="" or #c.text<#best then best=c.text end
 		end
 	end
-	if bestPart then return bestPart.Position end
-	local sign=ownPlot:FindFirstChild("PlotSign")
-	if sign then
-		local yourBase=sign:FindFirstChild("YourBase")
-		if yourBase and yourBase:IsA("BillboardGui") then
-			local adornee=yourBase.Adornee
-			if adornee and adornee:IsA("BasePart") then return adornee.Position end
-		end
-	end
-	local primary=ownPlot.PrimaryPart or ownPlot:FindFirstChildWhichIsA("BasePart")
-	if primary then return primary.Position end
-	return nil
+	return best
 end
 
-local function getAllStealPrompts():{{prompt:ProximityPrompt,pos:Vector3,name:string,uid:string,plotName:string}}
-	local list:{{prompt:ProximityPrompt,pos:Vector3,name:string,uid:string,plotName:string}}={}
+local function getAllStealPrompts():{{prompt:ProximityPrompt,pos:Vector3,name:string,uid:string,plotName:string,earn:string}}
+	local list:{{prompt:ProximityPrompt,pos:Vector3,name:string,uid:string,plotName:string,earn:string}}={}
 	local idx=0
 	local plotsFolder=workspace:FindFirstChild("Plots")
 	if not plotsFolder then return list end
@@ -1156,7 +1202,8 @@ local function getAllStealPrompts():{{prompt:ProximityPrompt,pos:Vector3,name:st
 						local pos=part.Position
 						local objName=desc.ObjectText~="" and desc.ObjectText or part.Name
 						local uid=plot.Name.."_"..part.Name.."_"..idx
-						table.insert(list,{prompt=desc,pos=pos,name=objName,uid=uid,plotName=plot.Name})
+						local earn=extractEarnText(plot,part,desc)
+						table.insert(list,{prompt=desc,pos=pos,name=objName,uid=uid,plotName=plot.Name,earn=earn})
 					end
 				end
 			end
@@ -1261,23 +1308,44 @@ local function refreshTargetList()
 		return
 	end
 	for i,item in ipairs(all) do
-		table.insert(detectedTargets,{uid=item.uid,name=item.name,pos=item.pos,prompt=item.prompt,plotName=item.plotName})
+		table.insert(detectedTargets,{uid=item.uid,name=item.name,pos=item.pos,prompt=item.prompt,plotName=item.plotName,earn=item.earn})
 		local btn=Instance.new("TextButton")
-		btn.Size=UDim2.new(1,0,0,28)
+		btn.Size=UDim2.new(1,0,0,30)
 		btn.LayoutOrder=i
 		btn.BackgroundColor3=(item.uid==selectedTargetUid) and Color3.fromRGB(0,180,120) or Color3.fromRGB(60,60,68)
 		btn.BorderSizePixel=0
-		btn.Text=("%s [%s]"):format(item.name,item.plotName)
-		btn.TextColor3=Color3.new(1,1,1)
-		btn.Font=Enum.Font.Gotham
-		btn.TextSize=FS_SMALL
-		btn.TextTruncate=Enum.TextTruncate.AtEnd
+		btn.Text=""
 		btn.Active=true
 		btn.ZIndex=23
 		btn.Parent=targetListFrame
 		local corner=Instance.new("UICorner")
 		corner.CornerRadius=UDim.new(0,5)
 		corner.Parent=btn
+		local nameLabel=Instance.new("TextLabel")
+		nameLabel.Size=UDim2.new(1,-8,0,15)
+		nameLabel.Position=UDim2.new(0,4,0,0)
+		nameLabel.BackgroundTransparency=1
+		nameLabel.Text=("%s [%s]"):format(item.name,item.plotName)
+		nameLabel.TextColor3=Color3.new(1,1,1)
+		nameLabel.Font=Enum.Font.Gotham
+		nameLabel.TextSize=FS_SMALL
+		nameLabel.TextXAlignment=Enum.TextXAlignment.Left
+		nameLabel.TextTruncate=Enum.TextTruncate.AtEnd
+		nameLabel.Active=false
+		nameLabel.ZIndex=24
+		nameLabel.Parent=btn
+		local earnLabel=Instance.new("TextLabel")
+		earnLabel.Size=UDim2.new(1,-8,0,13)
+		earnLabel.Position=UDim2.new(0,4,0,15)
+		earnLabel.BackgroundTransparency=1
+		earnLabel.Text=item.earn~="" and item.earn or "$0/s"
+		earnLabel.TextColor3=Color3.fromRGB(100,220,120)
+		earnLabel.Font=Enum.Font.GothamBold
+		earnLabel.TextSize=FS_SMALL-1
+		earnLabel.TextXAlignment=Enum.TextXAlignment.Left
+		earnLabel.Active=false
+		earnLabel.ZIndex=24
+		earnLabel.Parent=btn
 		local uid=item.uid
 		btn.MouseButton1Click:Connect(function()
 			selectedTargetUid=uid
@@ -1289,6 +1357,16 @@ local function refreshTargetList()
 		end)
 	end
 end
+
+-- ★ Grab Window自動更新
+task.spawn(function()
+	while true do
+		task.wait(1)
+		if grabWindow.Visible then
+			pcall(refreshTargetList)
+		end
+	end
+end)
 
 -- ============================================================
 -- テレポート本体
@@ -1437,14 +1515,15 @@ local function instantSteal()
 	local humanoid=char:FindFirstChildOfClass("Humanoid")
 	local root=char:FindFirstChild("HumanoidRootPart")::BasePart?
 	if not humanoid or humanoid.Health<=0 or not root then setStatus("移動できません",Color3.fromRGB(255,100,100));return end
-	local tpTargetPos:Vector3?=nil
-	local collectPos=getOwnCollectZonePosition()
-	if collectPos then
-		tpTargetPos=collectPos
-	else
-		if not hasSpawnPos then setStatus("出現位置を取得中です...",Color3.fromRGB(255,200,100));return end
-		if not isValidPosition(spawnPosition) then setStatus("座標が不正です",Color3.fromRGB(255,100,100));return end
-		tpTargetPos=spawnPosition
+	-- ★ TP先:緑に初めて触れた位置
+	local tpTargetPos:Vector3?=greenTouchPosition
+	if not tpTargetPos then
+		if hasSpawnPos then
+			tpTargetPos=spawnPosition
+		else
+			setStatus("緑ゾーン位置未取得 / 出現位置も未取得",Color3.fromRGB(255,200,100))
+			return
+		end
 	end
 	local targetPrompt:ProximityPrompt?=nil
 	if selectedTargetUid then
@@ -1504,7 +1583,7 @@ local function instantSteal()
 		task.wait(0.05)
 		if player.Character~=char then isTeleporting=false;return end
 		doInstantTeleport(char,root,resolvedPos)
-		setStatus("Insta Steal 完了 (Instant) → 収集ゾーンへ移動",Color3.fromRGB(100,220,120))
+		setStatus("Insta Steal 完了 (Instant) → 緑ゾーンへ移動",Color3.fromRGB(100,220,120))
 		doAutoReturnIfNeeded()
 	else
 		doTweenTeleport(char,root,resolvedPos,currentSpeed,function()
@@ -1670,6 +1749,8 @@ resetConfigBtn.MouseButton1Click:Connect(function()
 		if noGravityJumpRequestConn then noGravityJumpRequestConn:Disconnect();noGravityJumpRequestConn=nil end
 		if autoGrabConn then autoGrabConn:Disconnect();autoGrabConn=nil end
 		if optimizerConn then optimizerConn:Disconnect();optimizerConn=nil end
+		if optimizerDescConn then optimizerDescConn:Disconnect();optimizerDescConn=nil end
+		if optimizerLightingConn then optimizerLightingConn:Disconnect();optimizerLightingConn=nil end
 		if unwalkConn then unwalkConn:Disconnect();unwalkConn=nil end
 		restoreOptimizer()
 		restoreUnWalkNow()
@@ -1792,6 +1873,8 @@ pcall(function()
 	player.CharacterAdded:Connect(function(char)
 		cancelActive()
 		lastTeleportTime=0
+		greenTouchPosition=nil
+		setupGreenTouchDetection(char)
 		if noGravityEnabled then
 			task.wait(0.2)
 			local humanoid=char:FindFirstChildOfClass("Humanoid")
@@ -1807,7 +1890,10 @@ pcall(function()
 		end
 		scheduleSpawnSave(char)
 	end)
-	if player.Character then scheduleSpawnSave(player.Character) end
+	if player.Character then
+		setupGreenTouchDetection(player.Character)
+		scheduleSpawnSave(player.Character)
+	end
 end)
 
 -- 起動時復元
@@ -1830,5 +1916,5 @@ end)
 task.spawn(function()
 	task.wait(0.5)
 	local savedMsg=HAS_FILESYSTEM and "設定を自動保存" or "メモリ内保存"
-	setStatus(("Mrox SABM v12 起動完了 [%s] (%s)"):format(DEVICE_TYPE,savedMsg),Color3.fromRGB(0,220,140))
+	setStatus(("Mrox SABM v13 起動完了 [%s] (%s)"):format(DEVICE_TYPE,savedMsg),Color3.fromRGB(0,220,140))
 end)
