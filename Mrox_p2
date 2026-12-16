@@ -67,6 +67,26 @@ local GRAB_RADIUS_MIN=M.GRAB_RADIUS_MIN
 local GRAB_RADIUS_MAX=M.GRAB_RADIUS_MAX
 local FORWARD_TP_DISTANCE=M.FORWARD_TP_DISTANCE
 
+-- ★ titleBar / grabTitleBar を名前で取得(フォールバックあり)
+local titleBar=M.titleBar or mainFrame:FindFirstChild("TitleBar")
+if not titleBar then
+	for _,child in ipairs(mainFrame:GetChildren()) do
+		if child:IsA("Frame") and child.Size==UDim2.new(1,0,0,24) then
+			titleBar=child
+			break
+		end
+	end
+end
+local grabTitleBar=M.grabTitleBar or grabWindow:FindFirstChild("GrabTitleBar")
+if not grabTitleBar then
+	for _,child in ipairs(grabWindow:GetChildren()) do
+		if child:IsA("Frame") and child.Size==UDim2.new(1,0,0,24) then
+			grabTitleBar=child
+			break
+		end
+	end
+end
+
 -- ============================================================
 -- 設定保存
 -- ============================================================
@@ -97,6 +117,22 @@ local function saveConfig(tbl:{[string]:any})
 end
 
 local function persistConfig()
+	-- ★ SAVED_CONFIGの動的フィールドも同期してから保存
+	SAVED_CONFIG.currentMode=currentMode
+	SAVED_CONFIG.currentSpeed=currentSpeed
+	SAVED_CONFIG.autoReturnEnabled=autoReturnEnabled
+	SAVED_CONFIG.noclipEnabled=noclipEnabled
+	SAVED_CONFIG.infiniteJumpEnabled=infiniteJumpEnabled
+	SAVED_CONFIG.invisibleEnabled=invisibleEnabled
+	SAVED_CONFIG.noGravityEnabled=noGravityEnabled
+	SAVED_CONFIG.autoGrabEnabled=autoGrabEnabled
+	SAVED_CONFIG.optimizerEnabled=optimizerEnabled
+	SAVED_CONFIG.currentWalkSpeed=currentWalkSpeed
+	SAVED_CONFIG.currentGrabRadius=currentGrabRadius
+	SAVED_CONFIG.grabMode=grabMode
+	SAVED_CONFIG.selectedTargetUid=selectedTargetUid
+	SAVED_CONFIG.INSTANT_HOLD_TIME=INSTANT_HOLD_TIME
+	SAVED_CONFIG.AUTO_RETURN_DELAY=AUTO_RETURN_DELAY
 	saveConfig(SAVED_CONFIG)
 end
 
@@ -340,17 +376,6 @@ end)
 local dragging=false
 local dragStart=Vector2.new()
 local startAbsPos=Vector2.new()
-local titleBar=mainFrame:FindFirstChild("TitleBar") or mainFrame:GetChildren()[2]
-
--- titleBar は Part 1 でローカル変数だがエクスポートしていないため、
--- 名前で探す。Part 1 で Name を設定していない場合は子要素から探す。
--- 安全のため、mainFrame の最初の Frame を titleBar とみなす
-for _,child in ipairs(mainFrame:GetChildren()) do
-	if child:IsA("Frame") and child.Size==UDim2.new(1,0,0,24) then
-		titleBar=child
-		break
-	end
-end
 
 titleBar.InputBegan:Connect(function(input)
 	if input.UserInputType==Enum.UserInputType.MouseButton1 or input.UserInputType==Enum.UserInputType.Touch then
@@ -388,13 +413,6 @@ end)
 local grabDragging=false
 local grabDragStart=Vector2.new()
 local grabStartAbsPos=Vector2.new()
-local grabTitleBar=grabWindow:GetChildren()[2]
-for _,child in ipairs(grabWindow:GetChildren()) do
-	if child:IsA("Frame") and child.Size==UDim2.new(1,0,0,24) then
-		grabTitleBar=child
-		break
-	end
-end
 
 grabTitleBar.InputBegan:Connect(function(input)
 	if input.UserInputType==Enum.UserInputType.MouseButton1 or input.UserInputType==Enum.UserInputType.Touch then
@@ -1015,8 +1033,10 @@ local function isOwnPlot(plot:Instance):boolean
 	if not sign then return false end
 	local yourBase=sign:FindFirstChild("YourBase")
 	if not yourBase then return false end
-	if not yourBase:IsA("BillboardGui") then return false end
-	return yourBase.Enabled==true
+	if yourBase:IsA("BillboardGui") then
+		return yourBase.Enabled==true
+	end
+	return false
 end
 
 local function getAllStealPrompts():{{prompt:ProximityPrompt,pos:Vector3,name:string,uid:string,plotName:string}}
@@ -1112,6 +1132,7 @@ local function setAutoGrab(enabled:boolean)
 		autoGrabConn=nil
 	end
 	if enabled then
+		lastAutoGrabCheck=os.clock()  -- ★ 初回即発火を防ぐ
 		autoGrabConn=RunService.Heartbeat:Connect(function()
 			if not autoGrabEnabled then return end
 			local now=os.clock()
@@ -1143,6 +1164,7 @@ local function refreshTargetList()
 		noTargetLabel.TextColor3=Color3.fromRGB(150,150,160)
 		noTargetLabel.Font=Enum.Font.Gotham
 		noTargetLabel.TextSize=FS_SMALL
+		noTargetLabel.ZIndex=23
 		noTargetLabel.Parent=targetListFrame
 		return
 	end
@@ -1158,6 +1180,7 @@ local function refreshTargetList()
 		btn.Font=Enum.Font.Gotham
 		btn.TextSize=FS_SMALL
 		btn.TextTruncate=Enum.TextTruncate.AtEnd
+		btn.ZIndex=23
 		btn.Parent=targetListFrame
 		local corner=Instance.new("UICorner")
 		corner.CornerRadius=UDim.new(0,5)
@@ -1350,7 +1373,6 @@ local function instantSteal()
 		return
 	end
 	local targetPrompt:ProximityPrompt?=nil
-	local targetDist=math.huge
 	if selectedTargetUid then
 		local all=getAllStealPrompts()
 		for _,item in ipairs(all) do
@@ -1365,11 +1387,12 @@ local function instantSteal()
 		end
 	else
 		local myPos=root.Position
+		local bestDist=math.huge
 		local all=getAllStealPrompts()
 		for _,item in ipairs(all) do
 			local d=(item.pos-myPos).Magnitude
-			if d<targetDist then
-				targetDist=d
+			if d<bestDist then
+				bestDist=d
 				targetPrompt=item.prompt
 			end
 		end
@@ -1378,8 +1401,7 @@ local function instantSteal()
 			return
 		end
 	end
-	setStatus("Insta Steal: 盗み実行中...",Color3.fromRGB(0,180,255))
-	triggerPrompt(targetPrompt)
+	-- ★ クールダウンチェックを triggerPrompt より先に
 	local now=os.clock()
 	if now-lastTeleportTime<COOLDOWN then
 		setStatus("クールダウン中...",Color3.fromRGB(255,200,100))
@@ -1389,6 +1411,8 @@ local function instantSteal()
 		setStatus("移動中です...",Color3.fromRGB(255,200,100))
 		return
 	end
+	setStatus("Insta Steal: 盗み実行中...",Color3.fromRGB(0,180,255))
+	triggerPrompt(targetPrompt)
 	local resolvedPos=resolveTargetPosition(spawnPos)
 	local originPos=root.Position
 	isTeleporting=true
@@ -1611,6 +1635,9 @@ resetConfigBtn.MouseButton1Click:Connect(function()
 		selectedTargetUid=nil
 		INSTANT_HOLD_TIME=DEFAULT_CONFIG.INSTANT_HOLD_TIME
 		AUTO_RETURN_DELAY=DEFAULT_CONFIG.AUTO_RETURN_DELAY
+		-- ★ SAVED_CONFIGもリセット
+		SAVED_CONFIG.INSTANT_HOLD_TIME=DEFAULT_CONFIG.INSTANT_HOLD_TIME
+		SAVED_CONFIG.AUTO_RETURN_DELAY=DEFAULT_CONFIG.AUTO_RETURN_DELAY
 		updateModeButtons()
 		refreshToggles()
 		updateTweenSliderUI(currentSpeed)
