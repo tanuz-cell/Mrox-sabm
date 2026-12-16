@@ -647,7 +647,7 @@ local function setOptimizer(enabled:boolean)
 end
 
 -- ============================================================
--- UnWalk (安全方式: Animator/Animate停止のみ)
+-- UnWalk
 -- ============================================================
 local unwalkConn:RBXScriptConnection?=nil
 local unwalkSavedAnimateDisabled:{[Instance]:boolean}={}
@@ -1820,7 +1820,6 @@ pcall(function()
 	player.CharacterAdded:Connect(function(char)
 		cancelActive()
 		lastTeleportTime=0
-		-- ★ greenTouchPositionは保持(リスポーン後も同じ位置へ)
 		if not greenTouchPosition then
 			setupGreenTouchDetection(char)
 		end
