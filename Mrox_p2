@@ -33,6 +33,7 @@ local grabWindow=M.grabWindow
 local grabCloseBtn=M.grabCloseBtn
 local tpPage=M.tpPage
 local togglePage=M.togglePage
+local perfPage=M.perfPage
 local tweenBtn=M.tweenBtn
 local instantBtn=M.instantBtn
 local teleportBtn=M.teleportBtn
@@ -40,10 +41,10 @@ local forwardTPBtn=M.forwardTPBtn
 local autoReturnBtn=M.autoReturnBtn
 local noclipBtn=M.noclipBtn
 local infiniteJumpBtn=M.infiniteJumpBtn
-local invisibleBtn=M.invisibleBtn
 local noGravityBtn=M.noGravityBtn
 local autoGrabBtn=M.autoGrabBtn
 local optimizerBtn=M.optimizerBtn
+local unwalkBtn=M.unwalkBtn
 local openGrabWindowBtn=M.openGrabWindowBtn
 local resetConfigBtn=M.resetConfigBtn
 local grabModeAllBtn=M.grabModeAllBtn
@@ -54,8 +55,6 @@ local tweenSlider=M.tweenSlider
 local wsSlider=M.wsSlider
 local grabRadiusSlider=M.grabRadiusSlider
 local statusLabel=M.statusLabel
-local invisBadge=M.invisBadge
-local badgeLabel=M.badgeLabel
 local targetDisplayLabel=M.targetDisplayLabel
 local targetListFrame=M.targetListFrame
 local switchTab=M.switchTab
@@ -121,10 +120,10 @@ local function persistConfig()
 	SAVED_CONFIG.autoReturnEnabled=autoReturnEnabled
 	SAVED_CONFIG.noclipEnabled=noclipEnabled
 	SAVED_CONFIG.infiniteJumpEnabled=infiniteJumpEnabled
-	SAVED_CONFIG.invisibleEnabled=invisibleEnabled
 	SAVED_CONFIG.noGravityEnabled=noGravityEnabled
 	SAVED_CONFIG.autoGrabEnabled=autoGrabEnabled
 	SAVED_CONFIG.optimizerEnabled=optimizerEnabled
+	SAVED_CONFIG.unwalkEnabled=unwalkEnabled
 	SAVED_CONFIG.currentWalkSpeed=currentWalkSpeed
 	SAVED_CONFIG.currentGrabRadius=currentGrabRadius
 	SAVED_CONFIG.grabMode=grabMode
@@ -139,10 +138,10 @@ end
 -- ============================================================
 local noclipEnabled=SAVED_CONFIG.noclipEnabled or false
 local infiniteJumpEnabled=SAVED_CONFIG.infiniteJumpEnabled or false
-local invisibleEnabled=SAVED_CONFIG.invisibleEnabled or false
 local noGravityEnabled=SAVED_CONFIG.noGravityEnabled or false
 local autoGrabEnabled=SAVED_CONFIG.autoGrabEnabled or false
 local optimizerEnabled=SAVED_CONFIG.optimizerEnabled or false
+local unwalkEnabled=SAVED_CONFIG.unwalkEnabled or false
 local autoReturnEnabled=SAVED_CONFIG.autoReturnEnabled or false
 local currentMode=SAVED_CONFIG.currentMode or "Tween"
 local currentSpeed=SAVED_CONFIG.currentSpeed or 200
@@ -268,10 +267,10 @@ end
 local function refreshToggles()
 	updateToggle(noclipBtn,"Noclip",noclipEnabled,Color3.fromRGB(0,180,120))
 	updateToggle(infiniteJumpBtn,"Inf Jump",infiniteJumpEnabled,Color3.fromRGB(0,180,120))
-	updateToggle(invisibleBtn,"Invisible",invisibleEnabled,Color3.fromRGB(0,220,255))
 	updateToggle(noGravityBtn,"No Gravity",noGravityEnabled,Color3.fromRGB(0,140,220))
 	updateToggle(autoGrabBtn,"Auto Grab",autoGrabEnabled,Color3.fromRGB(220,60,140))
 	updateToggle(optimizerBtn,"Optimizer",optimizerEnabled,Color3.fromRGB(100,200,100))
+	updateToggle(unwalkBtn,"UnWalk",unwalkEnabled,Color3.fromRGB(0,220,255))
 	updateToggle(autoReturnBtn,"Auto Return",autoReturnEnabled,Color3.fromRGB(150,90,200))
 end
 refreshToggles()
@@ -440,76 +439,14 @@ UserInputService.InputChanged:Connect(function(input)
 	newX=math.clamp(newX,0,math.max(0,viewport.X-size.X))
 	newY=math.clamp(newY,0,math.max(0,viewport.Y-size.Y))
 	grabWindow.Position=UDim2.new(0,newX,0,newY)
-end)
-
--- ============================================================
--- Invisible 足元マーカー / イベント
--- ============================================================
-local footMarker=Instance.new("Part")
-footMarker.Name="InvisFootMarker"
-footMarker.Size=Vector3.new(2,0.2,2)
-footMarker.Anchored=true
-footMarker.CanCollide=false
-footMarker.CanTouch=false
-footMarker.CanQuery=false
-footMarker.Transparency=1
-footMarker.Color=Color3.fromRGB(0,200,255)
-footMarker.Material=Enum.Material.Neon
-footMarker.TopSurface=Enum.SurfaceType.Smooth
-footMarker.BottomSurface=Enum.SurfaceType.Smooth
-footMarker.Parent=workspace
-
-local footMarkerConn:RBXScriptConnection?=nil
-local function startFootMarkerLoop()
-	if footMarkerConn then footMarkerConn:Disconnect() end
-	footMarkerConn=RunService.Heartbeat:Connect(function()
-		pcall(function()
-			if not invisibleEnabled then
-				footMarker.Transparency=1
-				return
-			end
-			local char=player.Character
-			if not char then
-				footMarker.Transparency=1
-				return
-			end
-			local root=char:FindFirstChild("HumanoidRootPart")::BasePart?
-			if not root then
-				footMarker.Transparency=1
-				return
-			end
-			footMarker.Transparency=0.5
-			footMarker.CFrame=CFrame.new(root.Position-Vector3.new(0,3,0))
-		end)
-	end)
 end
-pcall(startFootMarkerLoop)
-
-local invisEvent:RemoteEvent?=nil
-pcall(function()
-	local found=ReplicatedStorage:FindFirstChild("InvisibleEvent")
-	if not found then
-		found=Instance.new("RemoteEvent")
-		found.Name="InvisibleEvent"
-		found.Parent=ReplicatedStorage
-	end
-	invisEvent=found::RemoteEvent
-end)
-
-task.spawn(function()
-	while true do
-		task.wait(0.5)
-		if invisBadge.Visible then
-			invisBadge.BackgroundTransparency=(invisBadge.BackgroundTransparency<0.5) and 0.4 or 0.15
-		end
-	end
-end)
 
 -- ============================================================
--- Optimizer (超軽量化 / FFlags効果をスクリプトで再現)
+-- Optimizer (超軽量化)
 -- ============================================================
 local optimizerConn:RBXScriptConnection?=nil
 local optimizerRestoreList:{{obj:Instance,prop:string,val:any}}={}
+local optimizerDoFirstRun=true
 
 local function isCharacterDescendant(desc:Instance):boolean
 	local parent=desc.Parent
@@ -541,7 +478,7 @@ local function applyOptimizer()
 				effect.Enabled=false
 			end
 		end
-		-- Atmosphere / Sky
+		-- Atmosphere / Sky / Clouds
 		for _,desc in ipairs(Lighting:GetDescendants()) do
 			if desc:IsA("Atmosphere") then
 				local dk=desc:GetFullName().."_Density"
@@ -556,46 +493,56 @@ local function applyOptimizer()
 					if optimizerSaved[key]==nil then optimizerSaved[key]=(desc::any)[prop] end
 					(desc::any)[prop]=0
 				end
+			elseif desc:IsA("Clouds") then
+				if optimizerSaved[desc:GetFullName().."_Enabled"]==nil then optimizerSaved[desc:GetFullName().."_Enabled"]=desc.Enabled end
+				desc.Enabled=false
 			end
 		end
 		-- Workspace effects
 		for _,desc in ipairs(workspace:GetDescendants()) do
-			if desc:IsA("ParticleEmitter") or desc:IsA("Trail") or desc:IsA("Beam") or desc:IsA("Fire") or desc:IsA("Smoke") or desc:IsA("Sparkles") then
+			if desc:IsA("ParticleEmitter") then
+				if not isCharacterDescendant(desc) then
+					if desc.Enabled then pushRestore(desc,"Enabled",true);desc.Enabled=false end
+					if desc.Rate>0 then pushRestore(desc,"Rate",desc.Rate);desc.Rate=0 end
+				end
+			elseif desc:IsA("Trail") or desc:IsA("Beam") then
 				if not isCharacterDescendant(desc) and desc.Enabled then
-					pushRestore(desc,"Enabled",true)
-					desc.Enabled=false
+					pushRestore(desc,"Enabled",true);desc.Enabled=false
+				end
+			elseif desc:IsA("Fire") or desc:IsA("Smoke") or desc:IsA("Sparkles") then
+				if not isCharacterDescendant(desc) and desc.Enabled then
+					pushRestore(desc,"Enabled",true);desc.Enabled=false
 				end
 			elseif desc:IsA("Highlight") then
 				if not isCharacterDescendant(desc) and desc.Enabled then
-					pushRestore(desc,"Enabled",true)
-					desc.Enabled=false
+					pushRestore(desc,"Enabled",true);desc.Enabled=false
 				end
 			elseif desc:IsA("Decal") or desc:IsA("Texture") then
 				if not isCharacterDescendant(desc) and desc.Transparency<1 then
-					pushRestore(desc,"Transparency",desc.Transparency)
-					desc.Transparency=1
+					pushRestore(desc,"Transparency",desc.Transparency);desc.Transparency=1
 				end
 			elseif desc:IsA("Light") then
-				if not isCharacterDescendant(desc) and desc.Shadows then
-					pushRestore(desc,"Shadows",true)
-					desc.Shadows=false
+				if not isCharacterDescendant(desc) then
+					if desc.Shadows then pushRestore(desc,"Shadows",true);desc.Shadows=false end
+					if desc.Enabled then pushRestore(desc,"Enabled",true);desc.Enabled=false end
 				end
 			elseif desc:IsA("Sound") then
-				if not isCharacterDescendant(desc) and desc.Volume>0 and desc.Looped then
-					pushRestore(desc,"Volume",desc.Volume)
-					desc.Volume=0
+				if not isCharacterDescendant(desc) and desc.Volume>0 then
+					pushRestore(desc,"Volume",desc.Volume);desc.Volume=0
 				end
 			elseif desc:IsA("SurfaceAppearance") then
 				if not isCharacterDescendant(desc) and desc.AlphaMode~=Enum.AlphaMode.Overlay then
-					pushRestore(desc,"AlphaMode",desc.AlphaMode)
-					desc.AlphaMode=Enum.AlphaMode.Overlay
+					pushRestore(desc,"AlphaMode",desc.AlphaMode);desc.AlphaMode=Enum.AlphaMode.Overlay
 				end
 			elseif desc:IsA("Animator") then
-				if not isCharacterDescendant(desc) and desc:FindFirstAncestorOfClass("Humanoid")==nil then
-					if desc.Enabled then
-						pushRestore(desc,"Enabled",true)
-						desc.Enabled=false
-					end
+				if not isCharacterDescendant(desc) and desc.Enabled then
+					pushRestore(desc,"Enabled",true);desc.Enabled=false
+				end
+			elseif desc:IsA("VideoFrame") then
+				if desc.IsPlaying then pushRestore(desc,"IsPlaying",true);desc.IsPlaying=false end
+			elseif desc:IsA("SurfaceGui") or desc:IsA("BillboardGui") then
+				if desc.Enabled and not isCharacterDescendant(desc) then
+					pushRestore(desc,"Enabled",true);desc.Enabled=false
 				end
 			end
 		end
@@ -645,6 +592,9 @@ local function restoreOptimizer()
 					local key=desc:GetFullName().."_"..prop
 					if optimizerSaved[key]~=nil then (desc::any)[prop]=optimizerSaved[key] end
 				end
+			elseif desc:IsA("Clouds") then
+				local k=desc:GetFullName().."_Enabled"
+				if optimizerSaved[k]~=nil then desc.Enabled=optimizerSaved[k] end
 			end
 		end
 		for i=#optimizerRestoreList,1,-1 do
@@ -692,6 +642,96 @@ local function setOptimizer(enabled:boolean)
 end
 
 -- ============================================================
+-- UnWalk (キャラのアニメーション停止)
+-- ============================================================
+local unwalkConn:RBXScriptConnection?=nil
+local unwalkSavedAnimatorEnabled:{[Instance]:boolean}={}
+local unwalkSavedTrackStates:{{track:AnimationTrack,weight:number,playing:boolean}}={}
+
+local function applyUnWalkNow()
+	local char=player.Character
+	if not char then return end
+	local humanoid=char:FindFirstChildOfClass("Humanoid")
+	if not humanoid then return end
+	-- Animatorを無効化
+	local animator=humanoid:FindFirstChildOfClass("Animator")
+	if animator then
+		if unwalkSavedAnimatorEnabled[animator]==nil then
+			unwalkSavedAnimatorEnabled[animator]=animator.Enabled
+		end
+		animator.Enabled=false
+		-- 再生中トラックを全停止
+		pcall(function()
+			for _,track in ipairs(animator:GetPlayingAnimationTracks()) do
+				unwalkSavedTrackStates[#unwalkSavedTrackStates+1]={track=track,weight=track.WeightCurrent,playing=true}
+				track:Stop()
+			end
+		end)
+	end
+	-- Humanoidのジャンプ/落下アニメも抑止
+	pcall(function()
+		humanoid:ChangeState(Enum.HumanoidStateType.Running)
+	end)
+end
+
+local function restoreUnWalkNow()
+	local char=player.Character
+	if not char then return end
+	local humanoid=char:FindFirstChildOfClass("Humanoid")
+	if not humanoid then return end
+	local animator=humanoid:FindFirstChildOfClass("Animator")
+	if animator then
+		for _,state in ipairs(unwalkSavedTrackStates) do
+			pcall(function()
+				if state.playing then state.track:Play(state.weight) end
+			end)
+		end
+		unwalkSavedTrackStates={}
+		if unwalkSavedAnimatorEnabled[animator]~=nil then
+			animator.Enabled=unwalkSavedAnimatorEnabled[animator]
+			unwalkSavedAnimatorEnabled[animator]=nil
+		else
+			animator.Enabled=true
+		end
+	end
+end
+
+local function setUnWalk(enabled:boolean)
+	unwalkEnabled=enabled
+	refreshToggles()
+	persistConfig()
+	if unwalkConn then
+		unwalkConn:Disconnect()
+		unwalkConn=nil
+	end
+	if enabled then
+		applyUnWalkNow()
+		unwalkConn=RunService.Heartbeat:Connect(function()
+			if not unwalkEnabled then return end
+			local char=player.Character
+			if not char then return end
+			local humanoid=char:FindFirstChildOfClass("Humanoid")
+			if not humanoid then return end
+			local animator=humanoid:FindFirstChildOfClass("Animator")
+			if animator and animator.Enabled then
+				animator.Enabled=false
+			end
+			if animator then
+				pcall(function()
+					for _,track in ipairs(animator:GetPlayingAnimationTracks()) do
+						track:Stop()
+					end
+				end)
+			end
+		end)
+		setStatus("UnWalk ON (アニメーション停止)",Color3.fromRGB(0,220,255))
+	else
+		restoreUnWalkNow()
+		setStatus("UnWalk OFF",Color3.fromRGB(180,180,190))
+	end
+end
+
+-- ============================================================
 -- バリデーション + レイヘルパー
 -- ============================================================
 local function isFinite(n:number):boolean
@@ -707,7 +747,7 @@ local function makeRayParams():RaycastParams
 	local params=RaycastParams.new()
 	params.FilterType=Enum.RaycastFilterType.Exclude
 	local char=player.Character
-	local list:{Instance}={footMarker}
+	local list:{Instance}={}
 	if char then table.insert(list,char) end
 	params.FilterDescendantsInstances=list
 	params.IgnoreWater=true
@@ -900,63 +940,6 @@ local function setInfiniteJump(enabled:boolean)
 end
 
 -- ============================================================
--- Invisible
--- ============================================================
-local invisibleConn:RBXScriptConnection?=nil
-
-local function applyInvisibleNow()
-	local char=player.Character
-	if not char then return end
-	for _,part in ipairs(char:GetDescendants()) do
-		if part:IsA("BasePart") then
-			part.LocalTransparencyModifier=0
-			part.Transparency=1
-			part.CastShadow=false
-		elseif part:IsA("Decal") then part.Transparency=1
-		elseif part:IsA("Texture") then part.Transparency=1
-		elseif part:IsA("ParticleEmitter") then part.Enabled=false
-		elseif part:IsA("Trail") then part.Enabled=false
-		end
-	end
-end
-
-local function restoreVisibleNow()
-	local char=player.Character
-	if not char then return end
-	for _,part in ipairs(char:GetDescendants()) do
-		if part:IsA("BasePart") then
-			part.LocalTransparencyModifier=0
-			part.Transparency=0
-			part.CastShadow=true
-		elseif part:IsA("Decal") then part.Transparency=0
-		elseif part:IsA("Texture") then part.Transparency=0
-		elseif part:IsA("ParticleEmitter") then part.Enabled=true
-		elseif part:IsA("Trail") then part.Enabled=true
-		end
-	end
-end
-
-local function setInvisible(enabled:boolean)
-	invisibleEnabled=enabled
-	refreshToggles()
-	persistConfig()
-	if invisEvent then pcall(function() invisEvent:FireServer(enabled) end) end
-	invisBadge.Visible=enabled
-	if invisibleConn then invisibleConn:Disconnect();invisibleConn=nil end
-	if enabled then
-		applyInvisibleNow()
-		invisibleConn=RunService.Heartbeat:Connect(function()
-			if not invisibleEnabled then return end
-			applyInvisibleNow()
-		end)
-		setStatus("Invisible ON",Color3.fromRGB(0,220,255))
-	else
-		restoreVisibleNow()
-		setStatus("Invisible OFF",Color3.fromRGB(180,180,190))
-	end
-end
-
--- ============================================================
 -- No Gravity
 -- ============================================================
 local noGravityConn:RBXScriptConnection?=nil
@@ -1101,7 +1084,6 @@ local function isOwnPlot(plot:Instance):boolean
 	return false
 end
 
--- ★ 自分のPlot取得
 local function getOwnPlot():Model?
 	local plotsFolder=workspace:FindFirstChild("Plots")
 	if not plotsFolder then return nil end
@@ -1113,17 +1095,17 @@ local function getOwnPlot():Model?
 	return nil
 end
 
--- ★ 自分の基地の収集ゾーン座標を取得(日本語「コレクトゾーン」対応)
+-- ★ 自分の基地のCollect Zone座標を取得
 local function getOwnCollectZonePosition():Vector3?
 	local ownPlot=getOwnPlot()
 	if not ownPlot then return nil end
 
-	-- 1) 名前パターン(日本語含む)
 	local namePatterns={
 		"コレクトゾーン","コレクト","CollectZone","CollectionZone","GatherZone",
 		"CollectArea","Collect","Collection","Gather","収集","収集ゾーン",
 	}
-	-- まずBasePart / Model の名前で探す
+
+	-- 1) BasePart / Model の名前
 	for _,desc in ipairs(ownPlot:GetDescendants()) do
 		if desc:IsA("BasePart") then
 			for _,pat in ipairs(namePatterns) do
@@ -1136,31 +1118,34 @@ local function getOwnCollectZonePosition():Vector3?
 					if primary then return primary.Position end
 				end
 			end
-		elseif desc:IsA("SurfaceGui") or desc:IsA("BillboardGui") then
-			-- テクスチャ/テキストに「コレクトゾーン」が含まれるUIのAdornee
-			local okText=false
+		end
+	end
+
+	-- 2) SurfaceGui / BillboardGui のテキストに「コレクトゾーン」等
+	for _,desc in ipairs(ownPlot:GetDescendants()) do
+		if desc:IsA("SurfaceGui") or desc:IsA("BillboardGui") then
+			local found=false
 			pcall(function()
 				for _,child in ipairs(desc:GetDescendants()) do
-					if child:IsA("TextLabel") and (child.Text:find("コレクト") or child.Text:find("Collect")) then
-						okText=true
-						break
+					if child:IsA("TextLabel") then
+						local t=child.Text
+						if t:find("コレクト") or t:find("Collect") or t:find("収集") then
+							found=true
+							break
+						end
 					end
 				end
 			end)
-			if okText then
+			if found then
 				local adornee=(desc::any).Adornee
-				if adornee and adornee:IsA("BasePart") then
-					return adornee.Position
-				end
+				if adornee and adornee:IsA("BasePart") then return adornee.Position end
 				local parentPart=desc.Parent
-				if parentPart and parentPart:IsA("BasePart") then
-					return parentPart.Position
-				end
+				if parentPart and parentPart:IsA("BasePart") then return parentPart.Position end
 			end
 		end
 	end
 
-	-- 2) ProximityPrompt(ActionTextがCollect/コレクト/収集/Grab/Pick)
+	-- 3) ProximityPrompt(ActionText)
 	for _,desc in ipairs(ownPlot:GetDescendants()) do
 		if desc:IsA("ProximityPrompt") and desc.Enabled then
 			local at=desc.ActionText
@@ -1171,7 +1156,7 @@ local function getOwnCollectZonePosition():Vector3?
 		end
 	end
 
-	-- 3) YourBase の Adornee 位置
+	-- 4) YourBase の Adornee 位置
 	local sign=ownPlot:FindFirstChild("PlotSign")
 	if sign then
 		local yourBase=sign:FindFirstChild("YourBase")
@@ -1181,7 +1166,25 @@ local function getOwnCollectZonePosition():Vector3?
 		end
 	end
 
-	-- 4) Plot の中心(PrimaryPart or 最初のBasePart)
+	-- 5) 緑色の広い床パーツ(Collect Zoneのフォールバック)
+	local bestPart:BasePart?=nil
+	local bestArea=0
+	for _,desc in ipairs(ownPlot:GetDescendants()) do
+		if desc:IsA("BasePart") then
+			local c=desc.Color
+			-- 緑系判定: GがR,Bより大きい
+			if c.G>c.R+0.2 and c.G>c.B+0.2 then
+				local area=desc.Size.X*desc.Size.Z
+				if area>bestArea then
+					bestArea=area
+					bestPart=desc
+				end
+			end
+		end
+	end
+	if bestPart then return bestPart.Position end
+
+	-- 6) Plotの中心
 	local primary=ownPlot.PrimaryPart or ownPlot:FindFirstChildWhichIsA("BasePart")
 	if primary then return primary.Position end
 
@@ -1501,7 +1504,7 @@ local function instantSteal()
 		setStatus("移動できません",Color3.fromRGB(255,100,100))
 		return
 	end
-	-- ★ TP先:自分の基地の収集ゾーン優先、なければspawnPosition
+	-- ★ TP先:自分の基地のCollect Zone優先
 	local tpTargetPos:Vector3?=nil
 	local collectPos=getOwnCollectZonePosition()
 	if collectPos then
@@ -1742,9 +1745,6 @@ infiniteJumpBtn.MouseButton1Click:Connect(function()
 		setStatus(infiniteJumpEnabled and "Infinite Jump ON" or "Infinite Jump OFF",Color3.fromRGB(0,220,140))
 	end)
 end)
-invisibleBtn.MouseButton1Click:Connect(function()
-	pcall(function() setInvisible(not invisibleEnabled) end)
-end)
 noGravityBtn.MouseButton1Click:Connect(function()
 	pcall(function() setNoGravity(not noGravityEnabled) end)
 end)
@@ -1753,6 +1753,9 @@ autoGrabBtn.MouseButton1Click:Connect(function()
 end)
 optimizerBtn.MouseButton1Click:Connect(function()
 	pcall(function() setOptimizer(not optimizerEnabled) end)
+end)
+unwalkBtn.MouseButton1Click:Connect(function()
+	pcall(function() setUnWalk(not unwalkEnabled) end)
 end)
 openGrabWindowBtn.MouseButton1Click:Connect(function()
 	pcall(function()
@@ -1774,10 +1777,10 @@ resetConfigBtn.MouseButton1Click:Connect(function()
 		autoReturnEnabled=DEFAULT_CONFIG.autoReturnEnabled
 		noclipEnabled=false
 		infiniteJumpEnabled=false
-		invisibleEnabled=false
 		noGravityEnabled=false
 		autoGrabEnabled=false
 		optimizerEnabled=false
+		unwalkEnabled=false
 		currentWalkSpeed=DEFAULT_CONFIG.currentWalkSpeed
 		currentGrabRadius=DEFAULT_CONFIG.currentGrabRadius
 		grabMode=DEFAULT_CONFIG.grabMode
@@ -1797,13 +1800,13 @@ resetConfigBtn.MouseButton1Click:Connect(function()
 		if noclipConn then noclipConn:Disconnect();noclipConn=nil end
 		if infiniteJumpConn then infiniteJumpConn:Disconnect();infiniteJumpConn=nil end
 		if infiniteJumpLoopConn then infiniteJumpLoopConn:Disconnect();infiniteJumpLoopConn=nil end
-		if invisibleConn then invisibleConn:Disconnect();invisibleConn=nil end
 		if noGravityConn then noGravityConn:Disconnect();noGravityConn=nil end
 		if noGravityJumpRequestConn then noGravityJumpRequestConn:Disconnect();noGravityJumpRequestConn=nil end
 		if autoGrabConn then autoGrabConn:Disconnect();autoGrabConn=nil end
 		if optimizerConn then optimizerConn:Disconnect();optimizerConn=nil end
-		restoreVisibleNow()
+		if unwalkConn then unwalkConn:Disconnect();unwalkConn=nil end
 		restoreOptimizer()
+		restoreUnWalkNow()
 		applyWalkSpeedNow()
 		setStatus("Config Reset",Color3.fromRGB(255,150,150))
 	end)
@@ -1929,11 +1932,6 @@ pcall(function()
 	player.CharacterAdded:Connect(function(char)
 		cancelActive()
 		lastTeleportTime=0
-		if invisibleEnabled then
-			task.wait(0.2)
-			if invisEvent then pcall(function() invisEvent:FireServer(true) end) end
-			applyInvisibleNow()
-		end
 		if noGravityEnabled then
 			task.wait(0.2)
 			local humanoid=char:FindFirstChildOfClass("Humanoid")
@@ -1942,6 +1940,10 @@ pcall(function()
 				humanoid.Health=humanoid.MaxHealth
 				disableDangerStates(humanoid)
 			end
+		end
+		if unwalkEnabled then
+			task.wait(0.2)
+			applyUnWalkNow()
 		end
 		scheduleSpawnSave(char)
 	end)
@@ -1952,10 +1954,10 @@ end)
 pcall(function()
 	if noclipEnabled then task.spawn(function() task.wait(1);setNoclip(true) end) end
 	if infiniteJumpEnabled then task.spawn(function() task.wait(1);setInfiniteJump(true) end) end
-	if invisibleEnabled then task.spawn(function() task.wait(1);setInvisible(true) end) end
 	if noGravityEnabled then task.spawn(function() task.wait(1);setNoGravity(true) end) end
 	if autoGrabEnabled then task.spawn(function() task.wait(1);setAutoGrab(true) end) end
 	if optimizerEnabled then task.spawn(function() task.wait(1);setOptimizer(true) end) end
+	if unwalkEnabled then task.spawn(function() task.wait(1);setUnWalk(true) end) end
 	updateModeButtons()
 	refreshToggles()
 	updateTweenSliderUI(currentSpeed)
@@ -1968,5 +1970,5 @@ end)
 task.spawn(function()
 	task.wait(0.5)
 	local savedMsg=HAS_FILESYSTEM and "設定を自動保存" or "メモリ内保存"
-	setStatus(("Mrox SABM v10 起動完了 [%s] (%s)"):format(DEVICE_TYPE,savedMsg),Color3.fromRGB(0,220,140))
+	setStatus(("Mrox SABM v11 起動完了 [%s] (%s)"):format(DEVICE_TYPE,savedMsg),Color3.fromRGB(0,220,140))
 end)
