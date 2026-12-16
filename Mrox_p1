@@ -79,7 +79,7 @@ mainFrame.Size=UDim2.new(0,UI_WIDTH,0,UI_HEIGHT)
 mainFrame.Position=UDim2.new(0.5,-UI_WIDTH/2,0.5,-UI_HEIGHT/2)
 mainFrame.BackgroundColor3=Color3.fromRGB(35,35,42)
 mainFrame.BorderSizePixel=0
-mainFrame.Active=false
+mainFrame.Active=true
 mainFrame.ClipsDescendants=true
 mainFrame.Visible=true
 mainFrame.ZIndex=2
@@ -168,7 +168,7 @@ tabBar.Size=UDim2.new(1,-12,0,22)
 tabBar.Position=UDim2.new(0,6,0,28)
 tabBar.BackgroundColor3=Color3.fromRGB(50,50,58)
 tabBar.BorderSizePixel=0
-tabBar.Active=false
+tabBar.Active=true
 tabBar.ZIndex=3
 tabBar.Parent=mainFrame
 
@@ -201,7 +201,7 @@ local pageContainer=Instance.new("Frame")
 pageContainer.Size=UDim2.new(1,-12,1,-76)
 pageContainer.Position=UDim2.new(0,6,0,54)
 pageContainer.BackgroundTransparency=1
-pageContainer.Active=false
+pageContainer.Active=true
 pageContainer.ZIndex=2
 pageContainer.Parent=mainFrame
 
@@ -210,7 +210,7 @@ for _,name in ipairs(TAB_NAMES) do
 	page.Size=UDim2.new(1,0,1,0)
 	page.Position=UDim2.new(0,0,0,0)
 	page.BackgroundTransparency=1
-	page.Active=false
+	page.Active=true
 	page.Visible=false
 	page.ZIndex=2
 	page.Parent=pageContainer
@@ -384,7 +384,7 @@ grabWindow.Size=UDim2.new(0,230,0,320)
 grabWindow.Position=UDim2.new(0.5,-350,0.5,-160)
 grabWindow.BackgroundColor3=Color3.fromRGB(35,35,42)
 grabWindow.BorderSizePixel=0
-grabWindow.Active=false
+grabWindow.Active=true
 grabWindow.ClipsDescendants=true
 grabWindow.Visible=false
 grabWindow.ZIndex=20
@@ -505,39 +505,58 @@ listPadding.Parent=targetListFrame
 
 targetListFrame.AutomaticCanvasSize=Enum.AutomaticSize.Y
 
--- ★ クイックパネル(メニュー外・固定・右側 / 余白削除)
-local quickPanel=Instance.new("Frame")
-quickPanel.Name="QuickPanel"
-quickPanel.Size=UDim2.new(0,150,0,74)  -- ★ ボタン3つにぴったり
-quickPanel.Position=UDim2.new(1,-160,0.5,-37)
-quickPanel.BackgroundColor3=Color3.fromRGB(25,25,30)
-quickPanel.BackgroundTransparency=0.25
-quickPanel.BorderSizePixel=0
-quickPanel.Active=false
-quickPanel.ZIndex=50
-quickPanel.Parent=screenGui
+-- ============================================================
+-- ★ Movement パネル(タイトル付き・均等3ボタン)
+-- ============================================================
+local MOVEMENT_BTN_W=130
+local MOVEMENT_BTN_H=28
+local MOVEMENT_PAD=6
+local MOVEMENT_TITLE_H=18
+local movementPanelH=MOVEMENT_TITLE_H+MOVEMENT_PAD*4+MOVEMENT_BTN_H*3
+local movementPanelW=MOVEMENT_BTN_W+MOVEMENT_PAD*2
 
-local quickCorner=Instance.new("UICorner")
-quickCorner.CornerRadius=UDim.new(0,8)
-quickCorner.Parent=quickPanel
+local movementPanel=Instance.new("Frame")
+movementPanel.Name="MovementPanel"
+movementPanel.Size=UDim2.new(0,movementPanelW,0,movementPanelH)
+movementPanel.Position=UDim2.new(1,-movementPanelW-10,0.5,-movementPanelH/2)
+movementPanel.BackgroundColor3=Color3.fromRGB(25,25,30)
+movementPanel.BackgroundTransparency=0.25
+movementPanel.BorderSizePixel=0
+movementPanel.Active=true
+movementPanel.ZIndex=50
+movementPanel.Parent=screenGui
 
-local quickStroke=Instance.new("UIStroke")
-quickStroke.Color=Color3.fromRGB(0,180,220)
-quickStroke.Thickness=1.5
-quickStroke.Transparency=0.3
-quickStroke.Parent=quickPanel
+local movementCorner=Instance.new("UICorner")
+movementCorner.CornerRadius=UDim.new(0,8)
+movementCorner.Parent=movementPanel
 
-local QUICK_BTN_W=66
-local QUICK_BTN_H=26
-local QUICK_PAD=4
+local movementStroke=Instance.new("UIStroke")
+movementStroke.Color=Color3.fromRGB(0,180,220)
+movementStroke.Thickness=1.5
+movementStroke.Transparency=0.3
+movementStroke.Parent=movementPanel
 
-local teleportBtn=makeButton(quickPanel,"Instant Steal",QUICK_PAD,QUICK_PAD,QUICK_BTN_W,QUICK_BTN_H,Color3.fromRGB(0,140,220))
+local movementTitle=Instance.new("TextLabel")
+movementTitle.Size=UDim2.new(1,0,0,MOVEMENT_TITLE_H)
+movementTitle.Position=UDim2.new(0,0,0,0)
+movementTitle.BackgroundTransparency=1
+movementTitle.Text="Movement"
+movementTitle.TextColor3=Color3.fromRGB(0,200,255)
+movementTitle.Font=Enum.Font.GothamBold
+movementTitle.TextSize=FS_SMALL
+movementTitle.TextXAlignment=Enum.TextXAlignment.Center
+movementTitle.Active=false
+movementTitle.ZIndex=51
+movementTitle.Parent=movementPanel
+
+local movementBtnY0=MOVEMENT_TITLE_H+MOVEMENT_PAD
+local teleportBtn=makeButton(movementPanel,"Instant Steal",MOVEMENT_PAD,movementBtnY0,MOVEMENT_BTN_W,MOVEMENT_BTN_H,Color3.fromRGB(0,140,220))
 teleportBtn.ZIndex=52
 teleportBtn.TextSize=FS_SMALL
-local forwardTPBtn=makeButton(quickPanel,"Forward TP",QUICK_PAD*2+QUICK_BTN_W,QUICK_PAD,QUICK_BTN_W,QUICK_BTN_H,Color3.fromRGB(0,120,200))
+local forwardTPBtn=makeButton(movementPanel,"Forward TP",MOVEMENT_PAD,movementBtnY0+MOVEMENT_BTN_H+MOVEMENT_PAD,MOVEMENT_BTN_W,MOVEMENT_BTN_H,Color3.fromRGB(0,120,200))
 forwardTPBtn.ZIndex=52
 forwardTPBtn.TextSize=FS_SMALL
-local autoReturnBtn=makeButton(quickPanel,"Auto Return: OFF",QUICK_PAD,QUICK_PAD*2+QUICK_BTN_H,QUICK_BTN_W*2+QUICK_PAD,QUICK_BTN_H,Color3.fromRGB(70,70,80))
+local autoReturnBtn=makeButton(movementPanel,"Auto Return: OFF",MOVEMENT_PAD,movementBtnY0+(MOVEMENT_BTN_H+MOVEMENT_PAD)*2,MOVEMENT_BTN_W,MOVEMENT_BTN_H,Color3.fromRGB(70,70,80))
 autoReturnBtn.ZIndex=52
 autoReturnBtn.TextSize=FS_SMALL
 
@@ -616,7 +635,7 @@ M.grabRadiusSlider=grabRadiusSlider
 M.statusLabel=statusLabel
 M.targetDisplayLabel=targetDisplayLabel
 M.targetListFrame=targetListFrame
-M.quickPanel=quickPanel
+M.movementPanel=movementPanel
 M.switchTab=switchTab
 M.SPEED_MIN=SPEED_MIN
 M.SPEED_MAX=SPEED_MAX
