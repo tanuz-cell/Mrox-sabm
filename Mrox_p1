@@ -14,13 +14,14 @@ local IS_TABLET=UserInputService.TouchEnabled and UserInputService.KeyboardEnabl
 local IS_PC=UserInputService.KeyboardEnabled and not UserInputService.TouchEnabled
 local DEVICE_TYPE=IS_PC and "PC" or (IS_TABLET and "Tablet" or "Mobile")
 
-local UI_WIDTH=IS_PC and 260 or (IS_TABLET and 230 or 200)
-local UI_HEIGHT=IS_PC and 400 or (IS_TABLET and 360 or 330)
-local BW=IS_PC and 225 or (IS_TABLET and 200 or 180)
-local BH=IS_PC and 26 or (IS_TABLET and 24 or 22)
-local GAP=IS_PC and 5 or (IS_TABLET and 4 or 3)
-local FS=IS_PC and 12 or (IS_TABLET and 11 or 10)
-local FS_SMALL=IS_PC and 10 or (IS_TABLET and 9 or 9)
+-- ★ PCサイズを一段階拡大
+local UI_WIDTH=IS_PC and 300 or (IS_TABLET and 230 or 200)
+local UI_HEIGHT=IS_PC and 460 or (IS_TABLET and 360 or 330)
+local BW=IS_PC and 265 or (IS_TABLET and 200 or 180)
+local BH=IS_PC and 30 or (IS_TABLET and 24 or 22)
+local GAP=IS_PC and 6 or (IS_TABLET and 4 or 3)
+local FS=IS_PC and 14 or (IS_TABLET and 11 or 10)
+local FS_SMALL=IS_PC and 11 or (IS_TABLET and 9 or 9)
 local SLIDER_BLOCK_H=32
 local SLIDER_GAP=4
 
@@ -511,9 +512,6 @@ listPadding.Parent=targetListFrame
 
 targetListFrame.AutomaticCanvasSize=Enum.AutomaticSize.Y
 
--- ============================================================
--- Movement パネル
--- ============================================================
 local MOVEMENT_BTN_W=130
 local MOVEMENT_BTN_H=28
 local MOVEMENT_PAD=6
@@ -579,7 +577,6 @@ statusLabel.Active=false
 statusLabel.ZIndex=5
 statusLabel.Parent=mainFrame
 
--- ★ エクスポート
 _G.MROX=_G.MROX or {}
 local M=_G.MROX
 M.Players=Players
