@@ -511,6 +511,9 @@ listPadding.Parent=targetListFrame
 
 targetListFrame.AutomaticCanvasSize=Enum.AutomaticSize.Y
 
+-- ============================================================
+-- Movement パネル
+-- ============================================================
 local MOVEMENT_BTN_W=130
 local MOVEMENT_BTN_H=28
 local MOVEMENT_PAD=6
@@ -576,6 +579,7 @@ statusLabel.Active=false
 statusLabel.ZIndex=5
 statusLabel.Parent=mainFrame
 
+-- ★ エクスポート
 _G.MROX=_G.MROX or {}
 local M=_G.MROX
 M.Players=Players
