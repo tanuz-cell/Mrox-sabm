@@ -1,5 +1,5 @@
 -- ============================================================
---  Mrox SABM script Part 2 (テーブル集約版)
+--  Mrox SABM script Part 2 (テーブル集約 + 新Optimizer)
 -- ============================================================
 print("[Mrox P2] start")
 
@@ -11,9 +11,6 @@ local ReplicatedStorage=M.ReplicatedStorage
 local Lighting=M.Lighting
 local player=M.player
 
--- ============================================================
--- UI参照を1テーブルに集約
--- ============================================================
 local UI={
 	screenGui=M.screenGui,
 	mainFrame=M.mainFrame,
@@ -69,15 +66,13 @@ local FORWARD_TP_DISTANCE=M.FORWARD_TP_DISTANCE
 local FS=M.FS
 local FS_SMALL=M.FS_SMALL
 
--- ============================================================
--- 状態を1テーブルに集約
--- ============================================================
 local S={
 	noclipEnabled=SAVED.noclipEnabled or false,
 	infiniteJumpEnabled=SAVED.infiniteJumpEnabled or false,
 	noGravityEnabled=SAVED.noGravityEnabled or false,
 	autoGrabEnabled=SAVED.autoGrabEnabled or false,
 	optimizerEnabled=SAVED.optimizerEnabled or false,
+	optimizerLevel=0, -- 0=OFF, 1=Level1, 2=Level2
 	unwalkEnabled=SAVED.unwalkEnabled or false,
 	autoReturnEnabled=SAVED.autoReturnEnabled or false,
 	currentMode=SAVED.currentMode or "Tween",
@@ -97,8 +92,6 @@ local S={
 	spawnPosLocked=false,
 	detectedTargets={},
 	isMinimized=false,
-	optimizerSaved={},
-	optimizerRestoreList={},
 	noGravitySavedMaxHealth=nil,
 	noGravitySavedWalkSpeed=nil,
 	noGravitySavedJumpPower=nil,
@@ -112,9 +105,19 @@ local S={
 	unwalkSavedAnimateDisabled={},
 	unwalkSavedAnimatorEnabled={},
 	unwalkSavedTrackConn={},
+	-- Optimizer
+	optActive={texture=false,animation=false,effects=false,motion=false,everything=false},
+	optGen={texture=0,animation=0,effects=0,motion=0,everything=0},
+	optSaved={texture={},animation={},effects={},motion={},everything={}},
+	optParked={texture={},animation={},effects={},motion={},everything={}},
+	optAnimators={},
+	optAnimConn=nil,
+	optDescConn=nil,
+	optLightingConn=nil,
+	optTerrainColors=nil,
+	optSavedQuality=nil,
 }
 
--- 定数
 local CONST={
 	SAFE_BOUNDS={min=Vector3.new(-100000,-5000,-100000),max=Vector3.new(100000,50000,100000)},
 	COOLDOWN=0.5,
@@ -135,14 +138,11 @@ local CONST={
 	MIN_DRAG_THRESHOLD=6,
 }
 
--- ============================================================
--- 関数を1テーブルに集約
--- ============================================================
 local F={}
 
--- ------------------------------------------------------------
--- 設定保存
--- ------------------------------------------------------------
+-- ============================================================
+-- 設定
+-- ============================================================
 function F.getConfigPath():string
 	return ("MroxSABM_config_%d.json"):format(player.UserId)
 end
@@ -192,9 +192,6 @@ function F.persistConfig()
 	F.saveConfig(SAVED)
 end
 
--- ------------------------------------------------------------
--- ステータス表示
--- ------------------------------------------------------------
 function F.setStatus(text,color)
 	if UI.statusLabel then
 		UI.statusLabel.Text=text
@@ -202,9 +199,9 @@ function F.setStatus(text,color)
 	end
 end
 
--- ------------------------------------------------------------
+-- ============================================================
 -- スライダーUI
--- ------------------------------------------------------------
+-- ============================================================
 function F.speedToFraction(speed):number
 	return math.clamp((speed-SPEED_MIN)/(SPEED_MAX-SPEED_MIN),0,1)
 end
@@ -250,9 +247,6 @@ function F.updateGrabRadiusUI(r)
 	UI.grabRadiusSlider.valLabel.Text=tostring(r)
 end
 
--- ------------------------------------------------------------
--- モード/トグル表示
--- ------------------------------------------------------------
 function F.updateModeButtons()
 	if not UI.tweenBtn or not UI.instantBtn then return end
 	if S.currentMode=="Tween" then
@@ -281,19 +275,31 @@ function F.updateToggle(btn,label,enabled)
 	btn.BackgroundColor3=enabled and BTN_ON or BTN_OFF
 end
 
+function F.updateOptimizerButton()
+	if not UI.optimizerBtn then return end
+	local lv=S.optimizerLevel
+	local txt
+	if lv==1 then txt="Optimizer: Lv1 (50%)"
+	elseif lv==2 then txt="Optimizer: Lv2 (99%)"
+	else txt="Optimizer: OFF"
+	end
+	UI.optimizerBtn.Text=txt
+	UI.optimizerBtn.BackgroundColor3=(lv>0) and BTN_ON or BTN_OFF
+end
+
 function F.refreshToggles()
 	F.updateToggle(UI.noclipBtn,"Noclip",S.noclipEnabled)
 	F.updateToggle(UI.infiniteJumpBtn,"Inf Jump",S.infiniteJumpEnabled)
 	F.updateToggle(UI.noGravityBtn,"No Gravity",S.noGravityEnabled)
 	F.updateToggle(UI.autoGrabBtn,"Auto Grab",S.autoGrabEnabled)
-	F.updateToggle(UI.optimizerBtn,"Optimizer",S.optimizerEnabled)
 	F.updateToggle(UI.unwalkBtn,"UnWalk",S.unwalkEnabled)
 	F.updateToggle(UI.autoReturnBtn,"Auto Return",S.autoReturnEnabled)
+	F.updateOptimizerButton()
 end
 
--- ------------------------------------------------------------
+-- ============================================================
 -- 入力ヘルパー
--- ------------------------------------------------------------
+-- ============================================================
 function F.inputVec(input):Vector2
 	if input.UserInputType==Enum.UserInputType.Touch then
 		return Vector2.new(input.Position.X,input.Position.Y)
@@ -310,9 +316,9 @@ function F.isMoveInput(input):boolean
 	return input.UserInputType==Enum.UserInputType.MouseMovement or input.UserInputType==Enum.UserInputType.Touch
 end
 
--- ------------------------------------------------------------
--- ドラッグ処理
--- ------------------------------------------------------------
+-- ============================================================
+-- ドラッグ
+-- ============================================================
 function F.setupDrag(frame,handle,getTargetFrame)
 	if not handle or not getTargetFrame then return end
 	local dragging=false
@@ -346,228 +352,292 @@ function F.setupDrag(frame,handle,getTargetFrame)
 	end)
 end
 
--- ------------------------------------------------------------
--- Optimizer
--- ------------------------------------------------------------
-function F.isPlayerCharacterDescendant(desc):boolean
-	local ok,parent=pcall(function() return desc.Parent end)
+-- ============================================================
+-- 新 Optimizer (参考コードのロジック + 2段階)
+-- ============================================================
+local WHITE=Color3.new(1,1,1)
+
+function F.optSet(f,inst,prop,val)
+	pcall(function()
+		local rec=S.optSaved[f][inst]
+		if not rec then
+			rec={}
+			S.optSaved[f][inst]=rec
+		end
+		if rec[prop]==nil then
+			rec[prop]=inst[prop]
+		end
+		inst[prop]=val
+	end)
+end
+
+function F.optPark(f,inst)
+	pcall(function()
+		if S.optParked[f][inst]==nil and inst.Parent then
+			S.optParked[f][inst]=inst.Parent
+			inst.Parent=nil
+		end
+	end)
+end
+
+function F.optIsPlayerCharacter(inst):boolean
+	local ok,parent=pcall(function() return inst.Parent end)
 	if not ok or not parent then return false end
-	local ancestorModel=parent:FindFirstAncestorOfClass("Model")
-	if not ancestorModel then return false end
-	local plr=Players:GetPlayerFromCharacter(ancestorModel)
+	local am=parent:FindFirstAncestorOfClass("Model")
+	if not am then return false end
+	local plr=Players:GetPlayerFromCharacter(am)
 	return plr~=nil
 end
 
-function F.pushRestore(obj,prop,val)
-	S.optimizerRestoreList[#S.optimizerRestoreList+1]={obj=obj,prop=prop,val=val}
-end
-
-function F.optimizeDescendant(desc)
-	if not S.optimizerEnabled then return end
-	pcall(function()
-		local isChar=F.isPlayerCharacterDescendant(desc)
-		if desc:IsA("Humanoid") or desc:IsA("Animator") then
-			return
-		end
-		if desc:IsA("ParticleEmitter") then
-			if not isChar then
-				if desc.Enabled then F.pushRestore(desc,"Enabled",true);desc.Enabled=false end
-				if desc.Rate>0 then F.pushRestore(desc,"Rate",desc.Rate);desc.Rate=0 end
-				if desc.Lifetime.Max>0 then F.pushRestore(desc,"Lifetime",desc.Lifetime);desc.Lifetime=NumberRange.new(0,0) end
-			end
-		elseif desc:IsA("Trail") or desc:IsA("Beam") then
-			if not isChar and desc.Enabled then F.pushRestore(desc,"Enabled",true);desc.Enabled=false end
-		elseif desc:IsA("Fire") or desc:IsA("Smoke") or desc:IsA("Sparkles") then
-			if not isChar and desc.Enabled then F.pushRestore(desc,"Enabled",true);desc.Enabled=false end
-		elseif desc:IsA("Highlight") then
-			if not isChar and desc.Enabled then F.pushRestore(desc,"Enabled",true);desc.Enabled=false end
-		elseif desc:IsA("Decal") or desc:IsA("Texture") then
-			if not isChar and desc.Transparency<1 then F.pushRestore(desc,"Transparency",desc.Transparency);desc.Transparency=1 end
-		elseif desc:IsA("Light") then
-			if not isChar then
-				if desc.Shadows then F.pushRestore(desc,"Shadows",true);desc.Shadows=false end
-				if desc.Enabled then F.pushRestore(desc,"Enabled",true);desc.Enabled=false end
-			end
-		elseif desc:IsA("Sound") then
-			if not isChar and desc.Volume>0 then F.pushRestore(desc,"Volume",desc.Volume);desc.Volume=0 end
-		elseif desc:IsA("SurfaceAppearance") then
-			if not isChar and desc.AlphaMode~=Enum.AlphaMode.Overlay then F.pushRestore(desc,"AlphaMode",desc.AlphaMode);desc.AlphaMode=Enum.AlphaMode.Overlay end
-		elseif desc:IsA("VideoFrame") then
-			if desc.IsPlaying then F.pushRestore(desc,"IsPlaying",true);desc.IsPlaying=false end
-		end
-	end)
-end
-
-function F.applyOptimizer()
-	if not S.optimizerEnabled then return end
-	pcall(function()
-		if S.optimizerSaved.ShadowSoftness==nil then S.optimizerSaved.ShadowSoftness=Lighting.ShadowSoftness end
-		Lighting.ShadowSoftness=0
-		if S.optimizerSaved.GlobalShadows==nil then S.optimizerSaved.GlobalShadows=Lighting.GlobalShadows end
-		Lighting.GlobalShadows=false
-		if S.optimizerSaved.FogEnd==nil then S.optimizerSaved.FogEnd=Lighting.FogEnd end
-		Lighting.FogEnd=100000
-		if S.optimizerSaved.Brightness==nil then S.optimizerSaved.Brightness=Lighting.Brightness end
-		Lighting.Brightness=1
-		if S.optimizerSaved.ExposureCompensation==nil then S.optimizerSaved.ExposureCompensation=Lighting.ExposureCompensation end
-		Lighting.ExposureCompensation=0
-		if S.optimizerSaved.EnvironmentDiffuseScale==nil then S.optimizerSaved.EnvironmentDiffuseScale=Lighting.EnvironmentDiffuseScale end
-		Lighting.EnvironmentDiffuseScale=0
-		if S.optimizerSaved.EnvironmentSpecularScale==nil then S.optimizerSaved.EnvironmentSpecularScale=Lighting.EnvironmentSpecularScale end
-		Lighting.EnvironmentSpecularScale=0
-		for _,effect in ipairs(Lighting:GetChildren()) do
-			if effect:IsA("BlurEffect") or effect:IsA("BloomEffect") or effect:IsA("DepthOfFieldEffect") or effect:IsA("SunRaysEffect") or effect:IsA("ColorCorrectionEffect") then
-				if S.optimizerSaved[effect.Name]==nil then S.optimizerSaved[effect.Name]=effect.Enabled end
-				effect.Enabled=false
-			end
-		end
-		for _,desc in ipairs(Lighting:GetDescendants()) do
-			if desc:IsA("Atmosphere") then
-				local dk=desc:GetFullName().."_Density"
-				local hk=desc:GetFullName().."_Haze"
-				local gk=desc:GetFullName().."_Glare"
-				local ok=desc:GetFullName().."_Offset"
-				if S.optimizerSaved[dk]==nil then S.optimizerSaved[dk]=desc.Density end
-				desc.Density=0
-				if S.optimizerSaved[hk]==nil then S.optimizerSaved[hk]=desc.Haze end
-				desc.Haze=0
-				if S.optimizerSaved[gk]==nil then S.optimizerSaved[gk]=desc.Glare end
-				desc.Glare=0
-				if S.optimizerSaved[ok]==nil then S.optimizerSaved[ok]=desc.Offset end
-				desc.Offset=0
-			elseif desc:IsA("Sky") then
-				for _,prop in ipairs({"StarCount","MoonAngularSize","SunAngularSize"}) do
-					local key=desc:GetFullName().."_"..prop
-					if S.optimizerSaved[key]==nil then S.optimizerSaved[key]=desc[prop] end
-					desc[prop]=0
-				end
-				local ck=desc:GetFullName().."_CelestialBodiesShown"
-				if S.optimizerSaved[ck]==nil then S.optimizerSaved[ck]=desc.CelestialBodiesShown end
-				desc.CelestialBodiesShown=false
-			elseif desc:IsA("Clouds") then
-				local ek=desc:GetFullName().."_Enabled"
-				local ck=desc:GetFullName().."_Cover"
-				local dk=desc:GetFullName().."_Density"
-				if S.optimizerSaved[ek]==nil then S.optimizerSaved[ek]=desc.Enabled end
-				desc.Enabled=false
-				if S.optimizerSaved[ck]==nil then S.optimizerSaved[ck]=desc.Cover end
-				desc.Cover=0
-				if S.optimizerSaved[dk]==nil then S.optimizerSaved[dk]=desc.Density end
-				desc.Density=0
-			end
-		end
-		for _,desc in ipairs(workspace:GetDescendants()) do
-			F.optimizeDescendant(desc)
-		end
-		pcall(function()
-			local terrain=workspace:FindFirstChildOfClass("Terrain")
-			if terrain then
-				if S.optimizerSaved.WaterReflectance==nil then S.optimizerSaved.WaterReflectance=terrain.WaterReflectance end
-				if S.optimizerSaved.WaterTransparency==nil then S.optimizerSaved.WaterTransparency=terrain.WaterTransparency end
-				if S.optimizerSaved.WaterWaveSize==nil then S.optimizerSaved.WaterWaveSize=terrain.WaterWaveSize end
-				if S.optimizerSaved.WaterWaveSpeed==nil then S.optimizerSaved.WaterWaveSpeed=terrain.WaterWaveSpeed end
-				terrain.WaterReflectance=0
-				terrain.WaterTransparency=1
-				terrain.WaterWaveSize=0
-				terrain.WaterWaveSpeed=0
-			end
-		end)
-		pcall(function()
-			local s=settings()
-			if s and s.Rendering then
-				if S.optimizerSaved.QualityLevel==nil then S.optimizerSaved.QualityLevel=s.Rendering.QualityLevel end
-				s.Rendering.QualityLevel=1
-			end
-		end)
-	end)
-end
-
-function F.restoreOptimizer()
-	pcall(function()
-		if S.optimizerSaved.ShadowSoftness then Lighting.ShadowSoftness=S.optimizerSaved.ShadowSoftness end
-		if S.optimizerSaved.GlobalShadows~=nil then Lighting.GlobalShadows=S.optimizerSaved.GlobalShadows else Lighting.GlobalShadows=true end
-		if S.optimizerSaved.FogEnd then Lighting.FogEnd=S.optimizerSaved.FogEnd end
-		if S.optimizerSaved.Brightness then Lighting.Brightness=S.optimizerSaved.Brightness end
-		if S.optimizerSaved.ExposureCompensation then Lighting.ExposureCompensation=S.optimizerSaved.ExposureCompensation end
-		if S.optimizerSaved.EnvironmentDiffuseScale then Lighting.EnvironmentDiffuseScale=S.optimizerSaved.EnvironmentDiffuseScale end
-		if S.optimizerSaved.EnvironmentSpecularScale then Lighting.EnvironmentSpecularScale=S.optimizerSaved.EnvironmentSpecularScale end
-		for _,effect in ipairs(Lighting:GetChildren()) do
-			if S.optimizerSaved[effect.Name]~=nil then effect.Enabled=S.optimizerSaved[effect.Name] end
-		end
-		for _,desc in ipairs(Lighting:GetDescendants()) do
-			if desc:IsA("Atmosphere") then
-				local dk=desc:GetFullName().."_Density"
-				local hk=desc:GetFullName().."_Haze"
-				local gk=desc:GetFullName().."_Glare"
-				local ok=desc:GetFullName().."_Offset"
-				if S.optimizerSaved[dk]~=nil then desc.Density=S.optimizerSaved[dk] end
-				if S.optimizerSaved[hk]~=nil then desc.Haze=S.optimizerSaved[hk] end
-				if S.optimizerSaved[gk]~=nil then desc.Glare=S.optimizerSaved[gk] end
-				if S.optimizerSaved[ok]~=nil then desc.Offset=S.optimizerSaved[ok] end
-			elseif desc:IsA("Sky") then
-				for _,prop in ipairs({"StarCount","MoonAngularSize","SunAngularSize"}) do
-					local key=desc:GetFullName().."_"..prop
-					if S.optimizerSaved[key]~=nil then desc[prop]=S.optimizerSaved[key] end
-				end
-				local ck=desc:GetFullName().."_CelestialBodiesShown"
-				if S.optimizerSaved[ck]~=nil then desc.CelestialBodiesShown=S.optimizerSaved[ck] end
-			elseif desc:IsA("Clouds") then
-				local ek=desc:GetFullName().."_Enabled"
-				local ck=desc:GetFullName().."_Cover"
-				local dk=desc:GetFullName().."_Density"
-				if S.optimizerSaved[ek]~=nil then desc.Enabled=S.optimizerSaved[ek] end
-				if S.optimizerSaved[ck]~=nil then desc.Cover=S.optimizerSaved[ck] end
-				if S.optimizerSaved[dk]~=nil then desc.Density=S.optimizerSaved[dk] end
-			end
-		end
-		for i=#S.optimizerRestoreList,1,-1 do
-			local item=S.optimizerRestoreList[i]
-			pcall(function() item.obj[item.prop]=item.val end)
-		end
-		S.optimizerRestoreList={}
-		pcall(function()
-			local terrain=workspace:FindFirstChildOfClass("Terrain")
-			if terrain then
-				if S.optimizerSaved.WaterReflectance then terrain.WaterReflectance=S.optimizerSaved.WaterReflectance else terrain.WaterReflectance=1 end
-				if S.optimizerSaved.WaterTransparency then terrain.WaterTransparency=S.optimizerSaved.WaterTransparency else terrain.WaterTransparency=0 end
-				if S.optimizerSaved.WaterWaveSize then terrain.WaterWaveSize=S.optimizerSaved.WaterWaveSize else terrain.WaterWaveSize=0.15 end
-				if S.optimizerSaved.WaterWaveSpeed then terrain.WaterWaveSpeed=S.optimizerSaved.WaterWaveSpeed else terrain.WaterWaveSpeed=10 end
-			end
-		end)
-		pcall(function()
-			local s=settings()
-			if s and s.Rendering and S.optimizerSaved.QualityLevel then s.Rendering.QualityLevel=S.optimizerSaved.QualityLevel end
-		end)
-	end)
-	S.optimizerSaved={}
-end
-
-function F.setOptimizer(enabled)
-	S.optimizerEnabled=enabled
-	F.refreshToggles()
-	F.persistConfig()
-	if S.optimizerDescConn then S.optimizerDescConn:Disconnect();S.optimizerDescConn=nil end
-	if S.optimizerLightingConn then S.optimizerLightingConn:Disconnect();S.optimizerLightingConn=nil end
-	if enabled then
-		F.applyOptimizer()
-		S.optimizerDescConn=workspace.DescendantAdded:Connect(function(desc)
-			if not S.optimizerEnabled then return end
-			F.optimizeDescendant(desc)
-		end)
-		S.optimizerLightingConn=Lighting.DescendantAdded:Connect(function(desc)
-			if not S.optimizerEnabled then return end
-			F.optimizeDescendant(desc)
-		end)
-		F.setStatus("Optimizer ON (超軽量化)",Color3.fromRGB(100,200,100))
-	else
-		F.restoreOptimizer()
-		F.setStatus("Optimizer OFF",Color3.fromRGB(180,180,190))
+function F.optHandleTexture(i)
+	if i:IsA("Decal") then
+		F.optSet("texture",i,"Transparency",1)
+	elseif i:IsA("SurfaceAppearance") then
+		F.optPark("texture",i)
+	elseif i:IsA("MeshPart") then
+		F.optSet("texture",i,"TextureID","")
+		F.optSet("texture",i,"Material",Enum.Material.SmoothPlastic)
+	elseif i:IsA("SpecialMesh") then
+		F.optSet("texture",i,"TextureId","")
+	elseif i:IsA("BasePart") and not i:IsA("Terrain") then
+		F.optSet("texture",i,"Material",Enum.Material.SmoothPlastic)
 	end
 end
 
--- ------------------------------------------------------------
+function F.optHandleAnimation(i)
+	if i:IsA("Animator") then
+		S.optAnimators[i]=true
+	end
+end
+
+function F.optHandleEffects(i)
+	if i:IsA("ParticleEmitter") or i:IsA("Trail") or i:IsA("Beam") or i:IsA("Fire") or i:IsA("Smoke") or i:IsA("Sparkles") or i:IsA("Light") or i:IsA("Highlight") or i:IsA("PostEffect") or i:IsA("Clouds") then
+		F.optSet("effects",i,"Enabled",false)
+	elseif i:IsA("Atmosphere") then
+		F.optSet("effects",i,"Density",0)
+		F.optSet("effects",i,"Haze",0)
+		F.optSet("effects",i,"Glare",0)
+	elseif i:IsA("BasePart") and not i:IsA("Terrain") then
+		F.optSet("effects",i,"CastShadow",false)
+	end
+end
+
+function F.optHandleMotion(i)
+	if i:IsA("ParticleEmitter") then
+		F.optSet("motion",i,"Speed",NumberRange.new(0))
+		F.optSet("motion",i,"Acceleration",Vector3.zero)
+	elseif i:IsA("Beam") then
+		F.optSet("motion",i,"TextureSpeed",0)
+	elseif i:IsA("Smoke") then
+		F.optSet("motion",i,"RiseVelocity",0)
+	end
+end
+
+function F.optHandleEverything(i)
+	if i:IsA("Sky") or i:IsA("Clothing") or i:IsA("ShirtGraphic") or i:IsA("CharacterMesh") then
+		F.optPark("everything",i)
+	elseif i:IsA("BasePart") and not i:IsA("Terrain") then
+		F.optSet("everything",i,"Color",WHITE)
+		F.optSet("everything",i,"Reflectance",0)
+		if i:IsA("PartOperation") then
+			F.optSet("everything",i,"UsePartColor",true)
+		end
+	end
+end
+
+function F.optActivateFeature(f)
+	if S.optActive[f] then return end
+	S.optActive[f]=true
+	S.optGen[f]+=1
+	local g=S.optGen[f]
+	-- globals on
+	if f=="texture" then
+		F.optSet("texture",workspace.Terrain,"Decoration",false)
+	elseif f=="animation" then
+		local acc=0
+		if S.optAnimConn then S.optAnimConn:Disconnect() end
+		S.optAnimConn=RunService.Heartbeat:Connect(function(dt)
+			acc+=dt
+			if acc<0.1 then return end
+			acc=0
+			for a in S.optAnimators do
+				if a.Parent then
+					for _,t in a:GetPlayingAnimationTracks() do
+						pcall(function() t:Stop(0) end)
+					end
+				else
+					S.optAnimators[a]=nil
+				end
+			end
+		end)
+	elseif f=="effects" then
+		F.optSet("effects",Lighting,"GlobalShadows",false)
+		F.optSet("effects",workspace.Terrain,"WaterReflectance",0)
+		pcall(function()
+			local r=settings().Rendering
+			S.optSavedQuality=r.QualityLevel
+			r.QualityLevel=Enum.QualityLevel.Level01
+		end)
+	elseif f=="motion" then
+		F.optSet("motion",workspace.Terrain,"WaterWaveSize",0)
+		F.optSet("motion",workspace.Terrain,"WaterWaveSpeed",0)
+	elseif f=="everything" then
+		F.optSet("everything",Lighting,"Ambient",WHITE)
+		F.optSet("everything",Lighting,"OutdoorAmbient",WHITE)
+		F.optSet("everything",Lighting,"FogColor",WHITE)
+		F.optSet("everything",workspace.Terrain,"WaterColor",WHITE)
+		S.optTerrainColors={}
+		for _,m in Enum.Material:GetEnumItems() do
+			pcall(function()
+				S.optTerrainColors[m]=workspace.Terrain:GetMaterialColor(m)
+				workspace.Terrain:SetMaterialColor(m,WHITE)
+			end)
+		end
+	end
+	-- scan
+	local handler
+	if f=="texture" then handler=F.optHandleTexture
+	elseif f=="animation" then handler=F.optHandleAnimation
+	elseif f=="effects" then handler=F.optHandleEffects
+	elseif f=="motion" then handler=F.optHandleMotion
+	elseif f=="everything" then handler=F.optHandleEverything
+	end
+	if handler then
+		task.spawn(function()
+			local n=0
+			for _,root in {workspace,Lighting} do
+				for _,inst in root:GetDescendants() do
+					if not S.optActive[f] or S.optGen[f]~=g then return end
+					if f=="animation" then
+						-- プレイヤーキャラのAnimatorは止めない
+						if not F.optIsPlayerCharacter(inst) then
+							pcall(handler,inst)
+						end
+					elseif f=="effects" then
+						-- プレイヤーキャラのエフェクトは止めない
+						if not F.optIsPlayerCharacter(inst) then
+							pcall(handler,inst)
+						end
+					else
+						pcall(handler,inst)
+					end
+					n+=1
+					if n%400==0 then task.wait() end
+				end
+			end
+		end)
+	end
+end
+
+function F.optDeactivateFeature(f)
+	if not S.optActive[f] then return end
+	S.optActive[f]=false
+	S.optGen[f]+=1
+	for inst,rec in S.optSaved[f] do
+		for prop,val in rec do
+			pcall(function() inst[prop]=val end)
+		end
+	end
+	S.optSaved[f]={}
+	for inst,parent in S.optParked[f] do
+		pcall(function() inst.Parent=parent end)
+	end
+	S.optParked[f]={}
+	-- globals off
+	if f=="animation" then
+		if S.optAnimConn then S.optAnimConn:Disconnect();S.optAnimConn=nil end
+		S.optAnimators={}
+		task.spawn(function()
+			pcall(function()
+				local char=player.Character
+				local a=char and char:FindFirstChild("Animate")
+				if a then
+					a.Enabled=false
+					task.wait()
+					a.Enabled=true
+				end
+			end)
+		end)
+	elseif f=="effects" then
+		pcall(function()
+			if S.optSavedQuality then
+				settings().Rendering.QualityLevel=S.optSavedQuality
+			end
+		end)
+		S.optSavedQuality=nil
+	elseif f=="everything" then
+		if S.optTerrainColors then
+			for m,c in S.optTerrainColors do
+				pcall(function() workspace.Terrain:SetMaterialColor(m,c) end)
+			end
+			S.optTerrainColors=nil
+		end
+	end
+end
+
+function F.applyOptimizerLevel(level)
+	-- level: 0=OFF, 1=texture only, 2=everything
+	local want={texture=false,animation=false,effects=false,motion=false,everything=false}
+	if level>=1 then want.texture=true end
+	if level>=2 then
+		want.animation=true
+		want.effects=true
+		want.motion=true
+		want.everything=true
+	end
+	local order={"texture","animation","effects","motion","everything"}
+	for _,f in ipairs(order) do
+		if want[f] and not S.optActive[f] then
+			F.optActivateFeature(f)
+		elseif not want[f] and S.optActive[f] then
+			F.optDeactivateFeature(f)
+		end
+	end
+end
+
+function F.optOnAdded(inst)
+	for _,f in ipairs({"texture","animation","effects","motion","everything"}) do
+		if S.optActive[f] then
+			pcall(function()
+				if f=="animation" and F.optIsPlayerCharacter(inst) then return end
+				if f=="effects" and F.optIsPlayerCharacter(inst) then return end
+				if f=="texture" then F.optHandleTexture(inst)
+				elseif f=="animation" then F.optHandleAnimation(inst)
+				elseif f=="effects" then F.optHandleEffects(inst)
+				elseif f=="motion" then F.optHandleMotion(inst)
+				elseif f=="everything" then F.optHandleEverything(inst)
+				end
+			end)
+		end
+	end
+end
+
+function F.setOptimizerLevel(level)
+	S.optimizerLevel=level
+	S.optimizerEnabled=(level>0)
+	if S.optDescConn then S.optDescConn:Disconnect();S.optDescConn=nil end
+	if S.optLightingConn then S.optLightingConn:Disconnect();S.optLightingConn=nil end
+	if level>0 then
+		F.applyOptimizerLevel(level)
+		S.optDescConn=workspace.DescendantAdded:Connect(F.optOnAdded)
+		S.optLightingConn=Lighting.DescendantAdded:Connect(F.optOnAdded)
+		F.setStatus(("Optimizer Lv%d ON"):format(level),Color3.fromRGB(100,200,100))
+	else
+		F.applyOptimizerLevel(0)
+		F.setStatus("Optimizer OFF",Color3.fromRGB(180,180,190))
+	end
+	F.updateOptimizerButton()
+	F.persistConfig()
+end
+
+function F.cycleOptimizer()
+	local nextLv=(S.optimizerLevel+1)%3
+	F.setOptimizerLevel(nextLv)
+end
+
+-- ============================================================
 -- UnWalk
--- ------------------------------------------------------------
+-- ============================================================
 function F.applyUnWalkNow()
 	local char=player.Character
 	if not char then return end
@@ -654,9 +724,9 @@ function F.setUnWalk(enabled)
 	end
 end
 
--- ------------------------------------------------------------
+-- ============================================================
 -- 位置バリデーション + レイ
--- ------------------------------------------------------------
+-- ============================================================
 function F.isFinite(n):boolean return n==n and n~=math.huge and n~=-math.huge end
 function F.isValidPosition(pos):boolean
 	if not(F.isFinite(pos.X) and F.isFinite(pos.Y) and F.isFinite(pos.Z)) then return false end
@@ -756,9 +826,9 @@ function F.restoreStates(humanoid)
 	end)
 end
 
--- ------------------------------------------------------------
+-- ============================================================
 -- WalkSpeed / Noclip / InfJump / NoGravity
--- ------------------------------------------------------------
+-- ============================================================
 function F.startWalkSpeedLoop()
 	if S.walkSpeedConn then S.walkSpeedConn:Disconnect() end
 	S.walkSpeedConn=RunService.Stepped:Connect(function()
@@ -913,9 +983,9 @@ function F.setNoGravity(enabled)
 	end
 end
 
--- ------------------------------------------------------------
+-- ============================================================
 -- Auto Grab
--- ------------------------------------------------------------
+-- ============================================================
 function F.getPromptPart(prompt):BasePart?
 	local parent=prompt.Parent
 	if not parent then return nil end
@@ -1167,9 +1237,9 @@ function F.refreshTargetList()
 	end
 end
 
--- ------------------------------------------------------------
+-- ============================================================
 -- テレポート本体
--- ------------------------------------------------------------
+-- ============================================================
 function F.cancelActive()
 	if S.activeConn then S.activeConn:Disconnect();S.activeConn=nil end
 	S.isTeleporting=false
@@ -1469,7 +1539,6 @@ F.setupDrag(UI.minimizedFrame,UI.mroxBtn,function() return UI.minimizedFrame end
 F.setupDrag(UI.titleBar,UI.titleBar,function() return UI.mainFrame end)
 F.setupDrag(UI.grabWindow,UI.grabTitleBar,function() return UI.grabWindow end)
 
--- 最小化/復元
 if UI.mroxBtn then
 	UI.mroxBtn.MouseButton1Click:Connect(function()
 		pcall(function()
@@ -1556,7 +1625,7 @@ if UI.autoGrabBtn then
 	UI.autoGrabBtn.MouseButton1Click:Connect(function() pcall(function() F.setAutoGrab(not S.autoGrabEnabled) end) end)
 end
 if UI.optimizerBtn then
-	UI.optimizerBtn.MouseButton1Click:Connect(function() pcall(function() F.setOptimizer(not S.optimizerEnabled) end) end)
+	UI.optimizerBtn.MouseButton1Click:Connect(function() pcall(function() F.cycleOptimizer() end) end)
 end
 if UI.unwalkBtn then
 	UI.unwalkBtn.MouseButton1Click:Connect(function() pcall(function() F.setUnWalk(not S.unwalkEnabled) end) end)
@@ -1586,7 +1655,6 @@ if UI.resetConfigBtn then
 			S.infiniteJumpEnabled=false
 			S.noGravityEnabled=false
 			S.autoGrabEnabled=false
-			S.optimizerEnabled=false
 			S.unwalkEnabled=false
 			S.currentWalkSpeed=CFG.currentWalkSpeed
 			S.currentGrabRadius=CFG.currentGrabRadius
@@ -1596,6 +1664,7 @@ if UI.resetConfigBtn then
 			CONST.AUTO_RETURN_DELAY=CFG.AUTO_RETURN_DELAY
 			SAVED.INSTANT_HOLD_TIME=CFG.INSTANT_HOLD_TIME
 			SAVED.AUTO_RETURN_DELAY=CFG.AUTO_RETURN_DELAY
+			F.setOptimizerLevel(0)
 			F.updateModeButtons()
 			F.refreshToggles()
 			F.updateTweenSliderUI(S.currentSpeed)
@@ -1612,10 +1681,7 @@ if UI.resetConfigBtn then
 			if S.noGravityConn then S.noGravityConn:Disconnect();S.noGravityConn=nil end
 			if S.noGravityJumpRequestConn then S.noGravityJumpRequestConn:Disconnect();S.noGravityJumpRequestConn=nil end
 			if S.autoGrabConn then S.autoGrabConn:Disconnect();S.autoGrabConn=nil end
-			if S.optimizerDescConn then S.optimizerDescConn:Disconnect();S.optimizerDescConn=nil end
-			if S.optimizerLightingConn then S.optimizerLightingConn:Disconnect();S.optimizerLightingConn=nil end
 			if S.unwalkConn then S.unwalkConn:Disconnect();S.unwalkConn=nil end
-			F.restoreOptimizer()
 			F.restoreUnWalkNow()
 			F.applyWalkSpeedNow()
 			F.setStatus("Config Reset",Color3.fromRGB(255,150,150))
@@ -1810,7 +1876,6 @@ pcall(function()
 	if S.infiniteJumpEnabled then task.spawn(function() task.wait(1);F.setInfiniteJump(true) end) end
 	if S.noGravityEnabled then task.spawn(function() task.wait(1);F.setNoGravity(true) end) end
 	if S.autoGrabEnabled then task.spawn(function() task.wait(1);F.setAutoGrab(true) end) end
-	if S.optimizerEnabled then task.spawn(function() task.wait(1);F.setOptimizer(true) end) end
 	if S.unwalkEnabled then task.spawn(function() task.wait(1);F.setUnWalk(true) end) end
 	F.updateModeButtons()
 	F.refreshToggles()
@@ -1830,7 +1895,7 @@ end)
 task.spawn(function()
 	task.wait(0.5)
 	local savedMsg=HAS_FS and "設定を自動保存" or "メモリ内保存"
-	F.setStatus(("Mrox SABM v16 起動完了 [%s] (%s)"):format(M.DEVICE_TYPE,savedMsg),Color3.fromRGB(0,220,140))
+	F.setStatus(("Mrox SABM v17 起動完了 [%s] (%s)"):format(M.DEVICE_TYPE,savedMsg),Color3.fromRGB(0,220,140))
 end)
 
 print("[Mrox P2] startup complete")
