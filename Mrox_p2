@@ -1,20 +1,86 @@
 -- ============================================================
 --  Mrox SABM script Part 2 (Logic + Startup)
---  ★ out of registers 対策: トップレベルのlocal宣言を最小化し、M.xxx直接参照
 -- ============================================================
+print("[Mrox P2] start")
 local M=_G.MROX or {}
-
--- 最低限のローカル(これ以上増やさない)
 local Players=M.Players
-local UIS=M.UserInputService
-local RS=M.RunService
-local plr=M.player
+local UserInputService=M.UserInputService
+local RunService=M.RunService
+local ReplicatedStorage=M.ReplicatedStorage
+local Lighting=M.Lighting
+local player=M.player
+local playerGui=M.playerGui
+local IS_MOBILE=M.IS_MOBILE
+local IS_TABLET=M.IS_TABLET
+local IS_PC=M.IS_PC
+local DEVICE_TYPE=M.DEVICE_TYPE
+local BW=M.BW
+local BH=M.BH
+local GAP=M.GAP
+local FS=M.FS
+local FS_SMALL=M.FS_SMALL
+local SLIDER_BLOCK_H=M.SLIDER_BLOCK_H
+local SLIDER_GAP=M.SLIDER_GAP
+local BTN_OFF_COLOR=M.BTN_OFF_COLOR
+local BTN_ON_COLOR=M.BTN_ON_COLOR
+local HAS_FILESYSTEM=M.HAS_FILESYSTEM
+local getConfigPath=M.getConfigPath
+local DEFAULT_CONFIG=M.DEFAULT_CONFIG
+local SAVED_CONFIG=M.SAVED_CONFIG
+local screenGui=M.screenGui
+local mainFrame=M.mainFrame
+local minimizedFrame=M.minimizedFrame
+local mroxBtn=M.mroxBtn
+local minimizeBtn=M.minimizeBtn
+local grabWindow=M.grabWindow
+local grabCloseBtn=M.grabCloseBtn
+local stealPage=M.stealPage
+local togglePage=M.togglePage
+local perfPage=M.perfPage
+local tweenBtn=M.tweenBtn
+local instantBtn=M.instantBtn
+local teleportBtn=M.teleportBtn
+local forwardTPBtn=M.forwardTPBtn
+local instantResetBtn=M.instantResetBtn
+local autoReturnBtn=M.autoReturnBtn
+local noclipBtn=M.noclipBtn
+local infiniteJumpBtn=M.infiniteJumpBtn
+local noGravityBtn=M.noGravityBtn
+local autoGrabBtn=M.autoGrabBtn
+local optimizerBtn=M.optimizerBtn
+local unwalkBtn=M.unwalkBtn
+local openGrabWindowBtn=M.openGrabWindowBtn
+local resetConfigBtn=M.resetConfigBtn
+local grabModeAllBtn=M.grabModeAllBtn
+local grabModeTargetBtn=M.grabModeTargetBtn
+local scanTargetsBtn=M.scanTargetsBtn
+local clearTargetBtn=M.clearTargetBtn
+local tweenSlider=M.tweenSlider
+local wsSlider=M.wsSlider
+local grabRadiusSlider=M.grabRadiusSlider
+local statusLabel=M.statusLabel
+local targetDisplayLabel=M.targetDisplayLabel
+local targetListFrame=M.targetListFrame
+local movementPanel=M.movementPanel
+local switchTab=M.switchTab
+local SPEED_MIN=M.SPEED_MIN
+local SPEED_MAX=M.SPEED_MAX
+local WALKSPEED_MIN=M.WALKSPEED_MIN
+local WALKSPEED_MAX=M.WALKSPEED_MAX
+local GRAB_RADIUS_MIN=M.GRAB_RADIUS_MIN
+local GRAB_RADIUS_MAX=M.GRAB_RADIUS_MAX
+local FORWARD_TP_DISTANCE=M.FORWARD_TP_DISTANCE
+
+local titleBar=M.titleBar or mainFrame:FindFirstChild("TitleBar")
+local grabTitleBar=M.grabTitleBar or grabWindow:FindFirstChild("GrabTitleBar")
+
+print("[Mrox P2] refs loaded")
 
 -- ============================================================
 -- 設定保存
 -- ============================================================
 local function saveConfig(tbl:{[string]:any})
-	if M.HAS_FILESYSTEM then
+	if HAS_FILESYSTEM then
 		pcall(function()
 			local content:string
 			if typeof(encodeJSON)=="function" then
@@ -32,7 +98,7 @@ local function saveConfig(tbl:{[string]:any})
 				end
 				content..="}\n"
 			end
-			writefile(M.getConfigPath(),content)
+			writefile(getConfigPath(),content)
 		end)
 	else
 		_G["MroxSABM_memoryConfig"]=tbl
@@ -40,40 +106,38 @@ local function saveConfig(tbl:{[string]:any})
 end
 
 local function persistConfig()
-	local SC=M.SAVED_CONFIG
-	SC.currentMode=currentMode
-	SC.currentSpeed=currentSpeed
-	SC.autoReturnEnabled=autoReturnEnabled
-	SC.noclipEnabled=noclipEnabled
-	SC.infiniteJumpEnabled=infiniteJumpEnabled
-	SC.noGravityEnabled=noGravityEnabled
-	SC.autoGrabEnabled=autoGrabEnabled
-	SC.optimizerEnabled=optimizerEnabled
-	SC.unwalkEnabled=unwalkEnabled
-	SC.currentWalkSpeed=currentWalkSpeed
-	SC.currentGrabRadius=currentGrabRadius
-	SC.grabMode=grabMode
-	SC.selectedTargetUid=selectedTargetUid
-	SC.INSTANT_HOLD_TIME=INSTANT_HOLD_TIME
-	SC.AUTO_RETURN_DELAY=AUTO_RETURN_DELAY
-	saveConfig(SC)
+	SAVED_CONFIG.currentMode=currentMode
+	SAVED_CONFIG.currentSpeed=currentSpeed
+	SAVED_CONFIG.autoReturnEnabled=autoReturnEnabled
+	SAVED_CONFIG.noclipEnabled=noclipEnabled
+	SAVED_CONFIG.infiniteJumpEnabled=infiniteJumpEnabled
+	SAVED_CONFIG.noGravityEnabled=noGravityEnabled
+	SAVED_CONFIG.autoGrabEnabled=autoGrabEnabled
+	SAVED_CONFIG.optimizerEnabled=optimizerEnabled
+	SAVED_CONFIG.unwalkEnabled=unwalkEnabled
+	SAVED_CONFIG.currentWalkSpeed=currentWalkSpeed
+	SAVED_CONFIG.currentGrabRadius=currentGrabRadius
+	SAVED_CONFIG.grabMode=grabMode
+	SAVED_CONFIG.selectedTargetUid=selectedTargetUid
+	SAVED_CONFIG.INSTANT_HOLD_TIME=INSTANT_HOLD_TIME
+	SAVED_CONFIG.AUTO_RETURN_DELAY=AUTO_RETURN_DELAY
+	saveConfig(SAVED_CONFIG)
 end
 
 -- ============================================================
 -- 状態
 -- ============================================================
-local SC=M.SAVED_CONFIG
-local noclipEnabled=SC.noclipEnabled or false
-local infiniteJumpEnabled=SC.infiniteJumpEnabled or false
-local noGravityEnabled=SC.noGravityEnabled or false
-local autoGrabEnabled=SC.autoGrabEnabled or false
-local optimizerEnabled=SC.optimizerEnabled or false
-local unwalkEnabled=SC.unwalkEnabled or false
-local autoReturnEnabled=SC.autoReturnEnabled or false
-local currentMode=SC.currentMode or "Tween"
-local currentSpeed=SC.currentSpeed or 200
-local currentWalkSpeed=SC.currentWalkSpeed or 30
-local currentGrabRadius=SC.currentGrabRadius or 20
+local noclipEnabled=SAVED_CONFIG.noclipEnabled or false
+local infiniteJumpEnabled=SAVED_CONFIG.infiniteJumpEnabled or false
+local noGravityEnabled=SAVED_CONFIG.noGravityEnabled or false
+local autoGrabEnabled=SAVED_CONFIG.autoGrabEnabled or false
+local optimizerEnabled=SAVED_CONFIG.optimizerEnabled or false
+local unwalkEnabled=SAVED_CONFIG.unwalkEnabled or false
+local autoReturnEnabled=SAVED_CONFIG.autoReturnEnabled or false
+local currentMode=SAVED_CONFIG.currentMode or "Tween"
+local currentSpeed=SAVED_CONFIG.currentSpeed or 200
+local currentWalkSpeed=SAVED_CONFIG.currentWalkSpeed or 30
+local currentGrabRadius=SAVED_CONFIG.currentGrabRadius or 20
 local isTeleporting=false
 local lastTeleportTime=0
 local lastJumpTime=0
@@ -83,8 +147,8 @@ local activeConn:RBXScriptConnection?=nil
 local spawnPosition:Vector3=Vector3.zero
 local hasSpawnPos=false
 local spawnPosLocked=false
-local grabMode=SC.grabMode or "All"
-local selectedTargetUid:string?=SC.selectedTargetUid
+local grabMode=SAVED_CONFIG.grabMode or "All"
+local selectedTargetUid:string?=SAVED_CONFIG.selectedTargetUid
 local detectedTargets:{{uid:string,name:string,pos:Vector3,prompt:ProximityPrompt,plotName:string,earn:string}}={}
 local isMinimized=false
 local optimizerSaved:{[string]:any}={}
@@ -96,10 +160,15 @@ local noGravityHoldY:number?=nil
 local noGravityJumpRequestConn:RBXScriptConnection?=nil
 local noGravityJumpCooldown=0
 local NO_GRAVITY_JUMP_VELOCITY=50
-local greenTouchPosition:Vector3?=nil
-local greenTouchChar:Model?=nil
-local greenFloorConn:RBXScriptConnection?=nil
 
+-- ★ リスポーン位置(Instant StealのTP先)
+local respawnTPPosition:Vector3?=nil
+local respawnTPLocked=false
+local didInitialRespawn=false
+
+-- ============================================================
+-- 定数
+-- ============================================================
 local SAFE_BOUNDS={min=Vector3.new(-100000,-5000,-100000),max=Vector3.new(100000,50000,100000)}
 local COOLDOWN=0.5
 local GROUND_OFFSET=3
@@ -113,109 +182,132 @@ local JUMP_COOLDOWN=0.1
 local AUTO_GRAB_INTERVAL=0.04
 local HOLD_DURATION=0.1
 local STEAL_COOLDOWN=0.1
-local INSTANT_HOLD_TIME=SC.INSTANT_HOLD_TIME or 0.05
-local AUTO_RETURN_DELAY=SC.AUTO_RETURN_DELAY or 0.1
+local INSTANT_HOLD_TIME=SAVED_CONFIG.INSTANT_HOLD_TIME or 0.05
+local AUTO_RETURN_DELAY=SAVED_CONFIG.AUTO_RETURN_DELAY or 0.1
 
 -- ============================================================
--- UI / ステータス
+-- ステータス / スライダーUI
 -- ============================================================
 local function setStatus(text:string,color:Color3?)
-	M.statusLabel.Text=text
-	M.statusLabel.TextColor3=color or Color3.fromRGB(180,180,190)
+	if statusLabel then
+		statusLabel.Text=text
+		statusLabel.TextColor3=color or Color3.fromRGB(180,180,190)
+	end
 end
 
 local function speedToFraction(speed:number):number
-	return math.clamp((speed-M.SPEED_MIN)/(M.SPEED_MAX-M.SPEED_MIN),0,1)
+	return math.clamp((speed-SPEED_MIN)/(SPEED_MAX-SPEED_MIN),0,1)
 end
 local function fractionToSpeed(f:number):number
-	return math.floor(M.SPEED_MIN+f*(M.SPEED_MAX-M.SPEED_MIN)+0.5)
+	return math.floor(SPEED_MIN+f*(SPEED_MAX-SPEED_MIN)+0.5)
 end
 local function updateTweenSliderUI(speed:number)
+	if not tweenSlider then return end
 	local f=speedToFraction(speed)
-	M.tweenSlider.fill.Size=UDim2.new(f,0,1,0)
-	M.tweenSlider.knob.Position=UDim2.new(f,0,0.5,0)
-	M.tweenSlider.title.Text=("Tween Speed: %d"):format(speed)
-	M.tweenSlider.valLabel.Text=tostring(speed)
+	tweenSlider.fill.Size=UDim2.new(f,0,1,0)
+	tweenSlider.knob.Position=UDim2.new(f,0,0.5,0)
+	tweenSlider.title.Text=("Tween Speed: %d"):format(speed)
+	tweenSlider.valLabel.Text=tostring(speed)
 end
+
 local function wsToFraction(speed:number):number
-	return math.clamp((speed-M.WALKSPEED_MIN)/(M.WALKSPEED_MAX-M.WALKSPEED_MIN),0,1)
+	return math.clamp((speed-WALKSPEED_MIN)/(WALKSPEED_MAX-WALKSPEED_MIN),0,1)
 end
 local function fractionToWs(f:number):number
-	return math.floor(M.WALKSPEED_MIN+f*(M.WALKSPEED_MAX-M.WALKSPEED_MIN)+0.5)
+	return math.floor(WALKSPEED_MIN+f*(WALKSPEED_MAX-WALKSPEED_MIN)+0.5)
 end
 local function updateWsSliderUI(speed:number)
+	if not wsSlider then return end
 	local f=wsToFraction(speed)
-	M.wsSlider.fill.Size=UDim2.new(f,0,1,0)
-	M.wsSlider.knob.Position=UDim2.new(f,0,0.5,0)
-	M.wsSlider.title.Text=("WalkSpeed: %d"):format(speed)
-	M.wsSlider.valLabel.Text=tostring(speed)
+	wsSlider.fill.Size=UDim2.new(f,0,1,0)
+	wsSlider.knob.Position=UDim2.new(f,0,0.5,0)
+	wsSlider.title.Text=("WalkSpeed: %d"):format(speed)
+	wsSlider.valLabel.Text=tostring(speed)
 end
+
 local function radiusToFraction(r:number):number
-	return math.clamp((r-M.GRAB_RADIUS_MIN)/(M.GRAB_RADIUS_MAX-M.GRAB_RADIUS_MIN),0,1)
+	return math.clamp((r-GRAB_RADIUS_MIN)/(GRAB_RADIUS_MAX-GRAB_RADIUS_MIN),0,1)
 end
 local function fractionToRadius(f:number):number
-	return math.floor(M.GRAB_RADIUS_MIN+f*(M.GRAB_RADIUS_MAX-M.GRAB_RADIUS_MIN)+0.5)
+	return math.floor(GRAB_RADIUS_MIN+f*(GRAB_RADIUS_MAX-GRAB_RADIUS_MIN)+0.5)
 end
 local function updateGrabRadiusUI(r:number)
+	if not grabRadiusSlider then return end
 	local f=radiusToFraction(r)
-	M.grabRadiusSlider.fill.Size=UDim2.new(f,0,1,0)
-	M.grabRadiusSlider.knob.Position=UDim2.new(f,0,0.5,0)
-	M.grabRadiusSlider.title.Text=("Grab Radius: %d"):format(r)
-	M.grabRadiusSlider.valLabel.Text=tostring(r)
+	grabRadiusSlider.fill.Size=UDim2.new(f,0,1,0)
+	grabRadiusSlider.knob.Position=UDim2.new(f,0,0.5,0)
+	grabRadiusSlider.title.Text=("Grab Radius: %d"):format(r)
+	grabRadiusSlider.valLabel.Text=tostring(r)
 end
 
 local function updateModeButtons()
+	if not tweenBtn or not instantBtn then return end
 	if currentMode=="Tween" then
-		M.tweenBtn.BackgroundColor3=M.BTN_ON_COLOR
-		M.instantBtn.BackgroundColor3=M.BTN_OFF_COLOR
+		tweenBtn.BackgroundColor3=BTN_ON_COLOR
+		instantBtn.BackgroundColor3=BTN_OFF_COLOR
 	else
-		M.tweenBtn.BackgroundColor3=M.BTN_OFF_COLOR
-		M.instantBtn.BackgroundColor3=M.BTN_ON_COLOR
+		tweenBtn.BackgroundColor3=BTN_OFF_COLOR
+		instantBtn.BackgroundColor3=BTN_ON_COLOR
 	end
 end
+
 local function updateGrabModeButtons()
+	if not grabModeAllBtn or not grabModeTargetBtn then return end
 	if grabMode=="All" then
-		M.grabModeAllBtn.BackgroundColor3=M.BTN_ON_COLOR
-		M.grabModeTargetBtn.BackgroundColor3=M.BTN_OFF_COLOR
+		grabModeAllBtn.BackgroundColor3=BTN_ON_COLOR
+		grabModeTargetBtn.BackgroundColor3=BTN_OFF_COLOR
 	else
-		M.grabModeAllBtn.BackgroundColor3=M.BTN_OFF_COLOR
-		M.grabModeTargetBtn.BackgroundColor3=M.BTN_ON_COLOR
+		grabModeAllBtn.BackgroundColor3=BTN_OFF_COLOR
+		grabModeTargetBtn.BackgroundColor3=BTN_ON_COLOR
 	end
 end
-local function updateToggle(btn:TextButton,label:string,enabled:boolean)
+
+local function updateToggle(btn:TextButton?,label:string,enabled:boolean)
+	if not btn then return end
 	btn.Text=label..(enabled and ": ON" or ": OFF")
-	btn.BackgroundColor3=enabled and M.BTN_ON_COLOR or M.BTN_OFF_COLOR
+	btn.BackgroundColor3=enabled and BTN_ON_COLOR or BTN_OFF_COLOR
 end
 
 local function refreshToggles()
-	updateToggle(M.noclipBtn,"Noclip",noclipEnabled)
-	updateToggle(M.infiniteJumpBtn,"Inf Jump",infiniteJumpEnabled)
-	updateToggle(M.noGravityBtn,"No Gravity",noGravityEnabled)
-	updateToggle(M.autoGrabBtn,"Auto Grab",autoGrabEnabled)
-	updateToggle(M.optimizerBtn,"Optimizer",optimizerEnabled)
-	updateToggle(M.unwalkBtn,"UnWalk",unwalkEnabled)
-	updateToggle(M.autoReturnBtn,"Auto Return",autoReturnEnabled)
+	updateToggle(noclipBtn,"Noclip",noclipEnabled)
+	updateToggle(infiniteJumpBtn,"Inf Jump",infiniteJumpEnabled)
+	updateToggle(noGravityBtn,"No Gravity",noGravityEnabled)
+	updateToggle(autoGrabBtn,"Auto Grab",autoGrabEnabled)
+	updateToggle(optimizerBtn,"Optimizer",optimizerEnabled)
+	updateToggle(unwalkBtn,"UnWalk",unwalkEnabled)
+	updateToggle(autoReturnBtn,"Auto Return",autoReturnEnabled)
 end
 
+refreshToggles()
+updateModeButtons()
+updateGrabModeButtons()
+updateTweenSliderUI(currentSpeed)
+updateWsSliderUI(currentWalkSpeed)
+updateGrabRadiusUI(currentGrabRadius)
+if switchTab then switchTab("Steal") end
+print("[Mrox P2] UI initialized")
+
 -- ============================================================
--- 入力ヘルパー
+-- 入力座標ヘルパー
 -- ============================================================
 local function inputVec(input:InputObject):Vector2
 	if input.UserInputType==Enum.UserInputType.Touch then
 		return Vector2.new(input.Position.X,input.Position.Y)
 	end
-	local ml=UIS:GetMouseLocation()
+	local ml=UserInputService:GetMouseLocation()
 	return Vector2.new(ml.X,ml.Y)
 end
+
 local function isPressInput(input:InputObject):boolean
 	return input.UserInputType==Enum.UserInputType.MouseButton1 or input.UserInputType==Enum.UserInputType.Touch
 end
+
 local function isMoveInput(input:InputObject):boolean
 	return input.UserInputType==Enum.UserInputType.MouseMovement or input.UserInputType==Enum.UserInputType.Touch
 end
 
 -- ============================================================
--- ドラッグ(最小化/ウィンドウ/Grab)
+-- 最小化ドラッグ
 -- ============================================================
 local minDragging=false
 local minDragStart=Vector2.new()
@@ -227,108 +319,126 @@ local function beginMinDrag(input:InputObject)
 	minDragging=true
 	minMoved=false
 	minDragStart=inputVec(input)
-	local absPos=M.minimizedFrame.AbsolutePosition
+	local absPos=minimizedFrame.AbsolutePosition
 	minStartAbsPos=Vector2.new(absPos.X,absPos.Y)
-	M.minimizedFrame.Position=UDim2.new(0,absPos.X,0,absPos.Y)
+	minimizedFrame.Position=UDim2.new(0,absPos.X,0,absPos.Y)
 end
 
+minimizedFrame.InputBegan:Connect(function(input)
+	if isPressInput(input) then beginMinDrag(input) end
+end)
+mroxBtn.InputBegan:Connect(function(input)
+	if isPressInput(input) then beginMinDrag(input) end
+end)
+
+UserInputService.InputChanged:Connect(function(input)
+	if not minDragging then return end
+	if not isMoveInput(input) then return end
+	local cur=inputVec(input)
+	local delta=cur-minDragStart
+	if not minMoved and delta.Magnitude>=MIN_DRAG_THRESHOLD then
+		minMoved=true
+	end
+	local newX=minStartAbsPos.X+delta.X
+	local newY=minStartAbsPos.Y+delta.Y
+	local camera=workspace.CurrentCamera
+	local viewport=camera and camera.ViewportSize or Vector2.new(1920,1080)
+	local size=minimizedFrame.AbsoluteSize
+	newX=math.clamp(newX,0,math.max(0,viewport.X-size.X))
+	newY=math.clamp(newY,0,math.max(0,viewport.Y-size.Y))
+	minimizedFrame.Position=UDim2.new(0,newX,0,newY)
+end)
+UserInputService.InputEnded:Connect(function(input)
+	if isPressInput(input) then minDragging=false end
+end)
+
+mroxBtn.MouseButton1Click:Connect(function()
+	if isMinimized and not minMoved then
+		mainFrame.Visible=true
+		minimizedFrame.Visible=false
+		isMinimized=false
+	end
+end)
+minimizeBtn.MouseButton1Click:Connect(function()
+	if not isMinimized then
+		mainFrame.Visible=false
+		minimizedFrame.Visible=true
+		isMinimized=true
+	end
+end)
+
+-- ============================================================
+-- ウィンドウドラッグ
+-- ============================================================
 local dragging=false
 local dragStart=Vector2.new()
 local startAbsPos=Vector2.new()
+
+titleBar.InputBegan:Connect(function(input)
+	if isPressInput(input) then
+		dragging=true
+		dragStart=inputVec(input)
+		local absPos=mainFrame.AbsolutePosition
+		startAbsPos=Vector2.new(absPos.X,absPos.Y)
+		mainFrame.Position=UDim2.new(0,absPos.X,0,absPos.Y)
+	end
+end)
+UserInputService.InputChanged:Connect(function(input)
+	if not dragging then return end
+	if not isMoveInput(input) then return end
+	local cur=inputVec(input)
+	local delta=cur-dragStart
+	local newX=startAbsPos.X+delta.X
+	local newY=startAbsPos.Y+delta.Y
+	local camera=workspace.CurrentCamera
+	local viewport=camera and camera.ViewportSize or Vector2.new(1920,1080)
+	local size=mainFrame.AbsoluteSize
+	newX=math.clamp(newX,0,math.max(0,viewport.X-size.X))
+	newY=math.clamp(newY,0,math.max(0,viewport.Y-size.Y))
+	mainFrame.Position=UDim2.new(0,newX,0,newY)
+end)
+UserInputService.InputEnded:Connect(function(input)
+	if isPressInput(input) then dragging=false end
+end)
+
+-- ============================================================
+-- Grab ウィンドウドラッグ
+-- ============================================================
 local grabDragging=false
 local grabDragStart=Vector2.new()
 local grabStartAbsPos=Vector2.new()
 
-local function setupDragging()
-	M.minimizedFrame.InputBegan:Connect(function(input)
-		if isPressInput(input) then beginMinDrag(input) end
-	end)
-	M.mroxBtn.InputBegan:Connect(function(input)
-		if isPressInput(input) then beginMinDrag(input) end
-	end)
-	M.titleBar.InputBegan:Connect(function(input)
-		if isPressInput(input) then
-			dragging=true
-			dragStart=inputVec(input)
-			local absPos=M.mainFrame.AbsolutePosition
-			startAbsPos=Vector2.new(absPos.X,absPos.Y)
-			M.mainFrame.Position=UDim2.new(0,absPos.X,0,absPos.Y)
-		end
-	end)
-	M.grabTitleBar.InputBegan:Connect(function(input)
-		if isPressInput(input) then
-			grabDragging=true
-			grabDragStart=inputVec(input)
-			local absPos=M.grabWindow.AbsolutePosition
-			grabStartAbsPos=Vector2.new(absPos.X,absPos.Y)
-			M.grabWindow.Position=UDim2.new(0,absPos.X,0,absPos.Y)
-		end
-	end)
-	UIS.InputChanged:Connect(function(input)
-		if minDragging and isMoveInput(input) then
-			local cur=inputVec(input)
-			local delta=cur-minDragStart
-			if not minMoved and delta.Magnitude>=MIN_DRAG_THRESHOLD then minMoved=true end
-			local newX=minStartAbsPos.X+delta.X
-			local newY=minStartAbsPos.Y+delta.Y
-			local cam=workspace.CurrentCamera
-			local vp=cam and cam.ViewportSize or Vector2.new(1920,1080)
-			local sz=M.minimizedFrame.AbsoluteSize
-			newX=math.clamp(newX,0,math.max(0,vp.X-sz.X))
-			newY=math.clamp(newY,0,math.max(0,vp.Y-sz.Y))
-			M.minimizedFrame.Position=UDim2.new(0,newX,0,newY)
-		end
-		if dragging and isMoveInput(input) then
-			local cur=inputVec(input)
-			local delta=cur-dragStart
-			local newX=startAbsPos.X+delta.X
-			local newY=startAbsPos.Y+delta.Y
-			local cam=workspace.CurrentCamera
-			local vp=cam and cam.ViewportSize or Vector2.new(1920,1080)
-			local sz=M.mainFrame.AbsoluteSize
-			newX=math.clamp(newX,0,math.max(0,vp.X-sz.X))
-			newY=math.clamp(newY,0,math.max(0,vp.Y-sz.Y))
-			M.mainFrame.Position=UDim2.new(0,newX,0,newY)
-		end
-		if grabDragging and isMoveInput(input) then
-			local cur=inputVec(input)
-			local delta=cur-grabDragStart
-			local newX=grabStartAbsPos.X+delta.X
-			local newY=grabStartAbsPos.Y+delta.Y
-			local cam=workspace.CurrentCamera
-			local vp=cam and cam.ViewportSize or Vector2.new(1920,1080)
-			local sz=M.grabWindow.AbsoluteSize
-			newX=math.clamp(newX,0,math.max(0,vp.X-sz.X))
-			newY=math.clamp(newY,0,math.max(0,vp.Y-sz.Y))
-			M.grabWindow.Position=UDim2.new(0,newX,0,newY)
-		end
-	end)
-	UIS.InputEnded:Connect(function(input)
-		if isPressInput(input) then
-			minDragging=false
-			dragging=false
-			grabDragging=false
-		end
-	end)
-	M.mroxBtn.MouseButton1Click:Connect(function()
-		if isMinimized and not minMoved then
-			M.mainFrame.Visible=true
-			M.minimizedFrame.Visible=false
-			isMinimized=false
-		end
-	end)
-	M.minimizeBtn.MouseButton1Click:Connect(function()
-		if not isMinimized then
-			M.mainFrame.Visible=false
-			M.minimizedFrame.Visible=true
-			isMinimized=true
-		end
-	end)
-end
+grabTitleBar.InputBegan:Connect(function(input)
+	if isPressInput(input) then
+		grabDragging=true
+		grabDragStart=inputVec(input)
+		local absPos=grabWindow.AbsolutePosition
+		grabStartAbsPos=Vector2.new(absPos.X,absPos.Y)
+		grabWindow.Position=UDim2.new(0,absPos.X,0,absPos.Y)
+	end
+end)
+UserInputService.InputChanged:Connect(function(input)
+	if not grabDragging then return end
+	if not isMoveInput(input) then return end
+	local cur=inputVec(input)
+	local delta=cur-grabDragStart
+	local newX=grabStartAbsPos.X+delta.X
+	local newY=grabStartAbsPos.Y+delta.Y
+	local camera=workspace.CurrentCamera
+	local viewport=camera and camera.ViewportSize or Vector2.new(1920,1080)
+	local size=grabWindow.AbsoluteSize
+	newX=math.clamp(newX,0,math.max(0,viewport.X-size.X))
+	newY=math.clamp(newY,0,math.max(0,viewport.Y-size.Y))
+	grabWindow.Position=UDim2.new(0,newX,0,newY)
+end)
+UserInputService.InputEnded:Connect(function(input)
+	if isPressInput(input) then grabDragging=false end
+end)
 
 -- ============================================================
--- Optimizer
+-- Optimizer (フリーズ修正版: Humanoid/Animatorに一切干渉しない)
 -- ============================================================
+local optimizerConn:RBXScriptConnection?=nil
 local optimizerDescConn:RBXScriptConnection?=nil
 local optimizerLightingConn:RBXScriptConnection?=nil
 local optimizerRestoreList:{{obj:Instance,prop:string,val:any}}={}
@@ -336,17 +446,24 @@ local optimizerRestoreList:{{obj:Instance,prop:string,val:any}}={}
 local function isPlayerCharacterDescendant(desc:Instance):boolean
 	local ok,parent=pcall(function() return desc.Parent end)
 	if not ok or not parent then return false end
-	local am=parent:FindFirstAncestorOfClass("Model")
-	if not am then return false end
-	return Players:GetPlayerFromCharacter(am)~=nil
+	local ancestorModel=parent:FindFirstAncestorOfClass("Model")
+	if not ancestorModel then return false end
+	local plr=Players:GetPlayerFromCharacter(ancestorModel)
+	return plr~=nil
 end
+
 local function pushRestore(obj:Instance,prop:string,val:any)
 	optimizerRestoreList[#optimizerRestoreList+1]={obj=obj,prop=prop,val=val}
 end
+
 local function optimizeDescendant(desc:Instance)
 	if not optimizerEnabled then return end
 	pcall(function()
 		local isChar=isPlayerCharacterDescendant(desc)
+		-- ★ Humanoid/Animatorは一切触らない(フリーズ防止)
+		if desc:IsA("Humanoid") or desc:IsA("Animator") then
+			return
+		end
 		if desc:IsA("ParticleEmitter") then
 			if not isChar then
 				if desc.Enabled then pushRestore(desc,"Enabled",true);desc.Enabled=false end
@@ -370,48 +487,49 @@ local function optimizeDescendant(desc:Instance)
 			if not isChar and desc.Volume>0 then pushRestore(desc,"Volume",desc.Volume);desc.Volume=0 end
 		elseif desc:IsA("SurfaceAppearance") then
 			if not isChar and desc.AlphaMode~=Enum.AlphaMode.Overlay then pushRestore(desc,"AlphaMode",desc.AlphaMode);desc.AlphaMode=Enum.AlphaMode.Overlay end
-		elseif desc:IsA("Animator") then
-			if not isChar and desc.Enabled then pushRestore(desc,"Enabled",true);desc.Enabled=false end
 		elseif desc:IsA("VideoFrame") then
 			if desc.IsPlaying then pushRestore(desc,"IsPlaying",true);desc.IsPlaying=false end
-		elseif desc:IsA("Humanoid") then
-			if not isChar then pcall(function() desc:ChangeState(Enum.HumanoidStateType.Physics) end) end
 		end
 	end)
 end
 
 local function applyOptimizer()
 	if not optimizerEnabled then return end
-	local L=M.Lighting
 	pcall(function()
-		if optimizerSaved.ShadowSoftness==nil then optimizerSaved.ShadowSoftness=L.ShadowSoftness end
-		L.ShadowSoftness=0
-		if optimizerSaved.GlobalShadows==nil then optimizerSaved.GlobalShadows=L.GlobalShadows end
-		L.GlobalShadows=false
-		if optimizerSaved.FogEnd==nil then optimizerSaved.FogEnd=L.FogEnd end
-		L.FogEnd=100000
-		if optimizerSaved.Brightness==nil then optimizerSaved.Brightness=L.Brightness end
-		L.Brightness=1
-		if optimizerSaved.ExposureCompensation==nil then optimizerSaved.ExposureCompensation=L.ExposureCompensation end
-		L.ExposureCompensation=0
-		if optimizerSaved.EnvironmentDiffuseScale==nil then optimizerSaved.EnvironmentDiffuseScale=L.EnvironmentDiffuseScale end
-		L.EnvironmentDiffuseScale=0
-		if optimizerSaved.EnvironmentSpecularScale==nil then optimizerSaved.EnvironmentSpecularScale=L.EnvironmentSpecularScale end
-		L.EnvironmentSpecularScale=0
-		for _,effect in ipairs(L:GetChildren()) do
+		if optimizerSaved.ShadowSoftness==nil then optimizerSaved.ShadowSoftness=Lighting.ShadowSoftness end
+		Lighting.ShadowSoftness=0
+		if optimizerSaved.GlobalShadows==nil then optimizerSaved.GlobalShadows=Lighting.GlobalShadows end
+		Lighting.GlobalShadows=false
+		if optimizerSaved.FogEnd==nil then optimizerSaved.FogEnd=Lighting.FogEnd end
+		Lighting.FogEnd=100000
+		if optimizerSaved.Brightness==nil then optimizerSaved.Brightness=Lighting.Brightness end
+		Lighting.Brightness=1
+		if optimizerSaved.ExposureCompensation==nil then optimizerSaved.ExposureCompensation=Lighting.ExposureCompensation end
+		Lighting.ExposureCompensation=0
+		if optimizerSaved.EnvironmentDiffuseScale==nil then optimizerSaved.EnvironmentDiffuseScale=Lighting.EnvironmentDiffuseScale end
+		Lighting.EnvironmentDiffuseScale=0
+		if optimizerSaved.EnvironmentSpecularScale==nil then optimizerSaved.EnvironmentSpecularScale=Lighting.EnvironmentSpecularScale end
+		Lighting.EnvironmentSpecularScale=0
+		for _,effect in ipairs(Lighting:GetChildren()) do
 			if effect:IsA("BlurEffect") or effect:IsA("BloomEffect") or effect:IsA("DepthOfFieldEffect") or effect:IsA("SunRaysEffect") or effect:IsA("ColorCorrectionEffect") then
 				if optimizerSaved[effect.Name]==nil then optimizerSaved[effect.Name]=effect.Enabled end
 				effect.Enabled=false
 			end
 		end
-		for _,desc in ipairs(L:GetDescendants()) do
+		for _,desc in ipairs(Lighting:GetDescendants()) do
 			if desc:IsA("Atmosphere") then
-				local dk=desc:GetFullName().."_Density";local hk=desc:GetFullName().."_Haze"
-				local gk=desc:GetFullName().."_Glare";local ok=desc:GetFullName().."_Offset"
-				if optimizerSaved[dk]==nil then optimizerSaved[dk]=desc.Density end;desc.Density=0
-				if optimizerSaved[hk]==nil then optimizerSaved[hk]=desc.Haze end;desc.Haze=0
-				if optimizerSaved[gk]==nil then optimizerSaved[gk]=desc.Glare end;desc.Glare=0
-				if optimizerSaved[ok]==nil then optimizerSaved[ok]=desc.Offset end;desc.Offset=0
+				local dk=desc:GetFullName().."_Density"
+				local hk=desc:GetFullName().."_Haze"
+				local gk=desc:GetFullName().."_Glare"
+				local ok=desc:GetFullName().."_Offset"
+				if optimizerSaved[dk]==nil then optimizerSaved[dk]=desc.Density end
+				desc.Density=0
+				if optimizerSaved[hk]==nil then optimizerSaved[hk]=desc.Haze end
+				desc.Haze=0
+				if optimizerSaved[gk]==nil then optimizerSaved[gk]=desc.Glare end
+				desc.Glare=0
+				if optimizerSaved[ok]==nil then optimizerSaved[ok]=desc.Offset end
+				desc.Offset=0
 			elseif desc:IsA("Sky") then
 				for _,prop in ipairs({"StarCount","MoonAngularSize","SunAngularSize"}) do
 					local key=desc:GetFullName().."_"..prop
@@ -422,13 +540,20 @@ local function applyOptimizer()
 				if optimizerSaved[ck]==nil then optimizerSaved[ck]=desc.CelestialBodiesShown end
 				desc.CelestialBodiesShown=false
 			elseif desc:IsA("Clouds") then
-				local ek=desc:GetFullName().."_Enabled";local ck=desc:GetFullName().."_Cover";local dk=desc:GetFullName().."_Density"
-				if optimizerSaved[ek]==nil then optimizerSaved[ek]=desc.Enabled end;desc.Enabled=false
-				if optimizerSaved[ck]==nil then optimizerSaved[ck]=desc.Cover end;desc.Cover=0
-				if optimizerSaved[dk]==nil then optimizerSaved[dk]=desc.Density end;desc.Density=0
+				local ek=desc:GetFullName().."_Enabled"
+				local ck=desc:GetFullName().."_Cover"
+				local dk=desc:GetFullName().."_Density"
+				if optimizerSaved[ek]==nil then optimizerSaved[ek]=desc.Enabled end
+				desc.Enabled=false
+				if optimizerSaved[ck]==nil then optimizerSaved[ck]=desc.Cover end
+				desc.Cover=0
+				if optimizerSaved[dk]==nil then optimizerSaved[dk]=desc.Density end
+				desc.Density=0
 			end
 		end
-		for _,desc in ipairs(workspace:GetDescendants()) do optimizeDescendant(desc) end
+		for _,desc in ipairs(workspace:GetDescendants()) do
+			optimizeDescendant(desc)
+		end
 		pcall(function()
 			local terrain=workspace:FindFirstChildOfClass("Terrain")
 			if terrain then
@@ -436,7 +561,10 @@ local function applyOptimizer()
 				if optimizerSaved.WaterTransparency==nil then optimizerSaved.WaterTransparency=terrain.WaterTransparency end
 				if optimizerSaved.WaterWaveSize==nil then optimizerSaved.WaterWaveSize=terrain.WaterWaveSize end
 				if optimizerSaved.WaterWaveSpeed==nil then optimizerSaved.WaterWaveSpeed=terrain.WaterWaveSpeed end
-				terrain.WaterReflectance=0;terrain.WaterTransparency=1;terrain.WaterWaveSize=0;terrain.WaterWaveSpeed=0
+				terrain.WaterReflectance=0
+				terrain.WaterTransparency=1
+				terrain.WaterWaveSize=0
+				terrain.WaterWaveSpeed=0
 			end
 		end)
 		pcall(function()
@@ -450,22 +578,23 @@ local function applyOptimizer()
 end
 
 local function restoreOptimizer()
-	local L=M.Lighting
 	pcall(function()
-		if optimizerSaved.ShadowSoftness then L.ShadowSoftness=optimizerSaved.ShadowSoftness end
-		if optimizerSaved.GlobalShadows~=nil then L.GlobalShadows=optimizerSaved.GlobalShadows else L.GlobalShadows=true end
-		if optimizerSaved.FogEnd then L.FogEnd=optimizerSaved.FogEnd end
-		if optimizerSaved.Brightness then L.Brightness=optimizerSaved.Brightness end
-		if optimizerSaved.ExposureCompensation then L.ExposureCompensation=optimizerSaved.ExposureCompensation end
-		if optimizerSaved.EnvironmentDiffuseScale then L.EnvironmentDiffuseScale=optimizerSaved.EnvironmentDiffuseScale end
-		if optimizerSaved.EnvironmentSpecularScale then L.EnvironmentSpecularScale=optimizerSaved.EnvironmentSpecularScale end
-		for _,effect in ipairs(L:GetChildren()) do
+		if optimizerSaved.ShadowSoftness then Lighting.ShadowSoftness=optimizerSaved.ShadowSoftness end
+		if optimizerSaved.GlobalShadows~=nil then Lighting.GlobalShadows=optimizerSaved.GlobalShadows else Lighting.GlobalShadows=true end
+		if optimizerSaved.FogEnd then Lighting.FogEnd=optimizerSaved.FogEnd end
+		if optimizerSaved.Brightness then Lighting.Brightness=optimizerSaved.Brightness end
+		if optimizerSaved.ExposureCompensation then Lighting.ExposureCompensation=optimizerSaved.ExposureCompensation end
+		if optimizerSaved.EnvironmentDiffuseScale then Lighting.EnvironmentDiffuseScale=optimizerSaved.EnvironmentDiffuseScale end
+		if optimizerSaved.EnvironmentSpecularScale then Lighting.EnvironmentSpecularScale=optimizerSaved.EnvironmentSpecularScale end
+		for _,effect in ipairs(Lighting:GetChildren()) do
 			if optimizerSaved[effect.Name]~=nil then effect.Enabled=optimizerSaved[effect.Name] end
 		end
-		for _,desc in ipairs(L:GetDescendants()) do
+		for _,desc in ipairs(Lighting:GetDescendants()) do
 			if desc:IsA("Atmosphere") then
-				local dk=desc:GetFullName().."_Density";local hk=desc:GetFullName().."_Haze"
-				local gk=desc:GetFullName().."_Glare";local ok=desc:GetFullName().."_Offset"
+				local dk=desc:GetFullName().."_Density"
+				local hk=desc:GetFullName().."_Haze"
+				local gk=desc:GetFullName().."_Glare"
+				local ok=desc:GetFullName().."_Offset"
 				if optimizerSaved[dk]~=nil then desc.Density=optimizerSaved[dk] end
 				if optimizerSaved[hk]~=nil then desc.Haze=optimizerSaved[hk] end
 				if optimizerSaved[gk]~=nil then desc.Glare=optimizerSaved[gk] end
@@ -478,7 +607,9 @@ local function restoreOptimizer()
 				local ck=desc:GetFullName().."_CelestialBodiesShown"
 				if optimizerSaved[ck]~=nil then desc.CelestialBodiesShown=optimizerSaved[ck] end
 			elseif desc:IsA("Clouds") then
-				local ek=desc:GetFullName().."_Enabled";local ck=desc:GetFullName().."_Cover";local dk=desc:GetFullName().."_Density"
+				local ek=desc:GetFullName().."_Enabled"
+				local ck=desc:GetFullName().."_Cover"
+				local dk=desc:GetFullName().."_Density"
 				if optimizerSaved[ek]~=nil then desc.Enabled=optimizerSaved[ek] end
 				if optimizerSaved[ck]~=nil then desc.Cover=optimizerSaved[ck] end
 				if optimizerSaved[dk]~=nil then desc.Density=optimizerSaved[dk] end
@@ -510,6 +641,7 @@ local function setOptimizer(enabled:boolean)
 	optimizerEnabled=enabled
 	refreshToggles()
 	persistConfig()
+	if optimizerConn then optimizerConn:Disconnect();optimizerConn=nil end
 	if optimizerDescConn then optimizerDescConn:Disconnect();optimizerDescConn=nil end
 	if optimizerLightingConn then optimizerLightingConn:Disconnect();optimizerLightingConn=nil end
 	if enabled then
@@ -518,7 +650,7 @@ local function setOptimizer(enabled:boolean)
 			if not optimizerEnabled then return end
 			optimizeDescendant(desc)
 		end)
-		optimizerLightingConn=M.Lighting.DescendantAdded:Connect(function(desc)
+		optimizerLightingConn=Lighting.DescendantAdded:Connect(function(desc)
 			if not optimizerEnabled then return end
 			optimizeDescendant(desc)
 		end)
@@ -529,6 +661,8 @@ local function setOptimizer(enabled:boolean)
 	end
 end
 
+print("[Mrox P2] optimizer defined")
+
 -- ============================================================
 -- UnWalk
 -- ============================================================
@@ -538,7 +672,7 @@ local unwalkSavedAnimatorEnabled:{[Instance]:boolean}={}
 local unwalkSavedTrackConn:{[Instance]:RBXScriptConnection}={}
 
 local function applyUnWalkNow()
-	local char=plr.Character
+	local char=player.Character
 	if not char then return end
 	local humanoid=char:FindFirstChildOfClass("Humanoid")
 	if not humanoid then return end
@@ -565,7 +699,7 @@ local function applyUnWalkNow()
 end
 
 local function restoreUnWalkNow()
-	local char=plr.Character
+	local char=player.Character
 	if not char then return end
 	local humanoid=char:FindFirstChildOfClass("Humanoid")
 	if not humanoid then return end
@@ -594,9 +728,9 @@ local function setUnWalk(enabled:boolean)
 	if unwalkConn then unwalkConn:Disconnect();unwalkConn=nil end
 	if enabled then
 		applyUnWalkNow()
-		unwalkConn=RS.Heartbeat:Connect(function()
+		unwalkConn=RunService.Heartbeat:Connect(function()
 			if not unwalkEnabled then return end
-			local char=plr.Character
+			local char=player.Character
 			if not char then return end
 			local humanoid=char:FindFirstChildOfClass("Humanoid")
 			if not humanoid then return end
@@ -623,67 +757,40 @@ local function setUnWalk(enabled:boolean)
 	end
 end
 
--- ============================================================
--- 緑タッチ検出
--- ============================================================
-local function isGreenPart(part:BasePart):boolean
-	local c=part.Color
-	return c.G>c.R+0.2 and c.G>c.B+0.2
-end
-local function setupGreenTouchDetection(char:Model)
-	if greenFloorConn then greenFloorConn:Disconnect();greenFloorConn=nil end
-	greenTouchChar=char
-	greenFloorConn=RS.Heartbeat:Connect(function()
-		if greenTouchPosition then
-			greenFloorConn:Disconnect();greenFloorConn=nil;return
-		end
-		if plr.Character~=char then return end
-		local humanoid=char:FindFirstChildOfClass("Humanoid")
-		local root=char:FindFirstChild("HumanoidRootPart")::BasePart?
-		if not humanoid or not root then return end
-		if humanoid.FloorMaterial~=Enum.Material.Air then
-			local params=RaycastParams.new()
-			params.FilterType=Enum.RaycastFilterType.Exclude
-			params.FilterDescendantsInstances={char}
-			params.IgnoreWater=true
-			local ray=workspace:Raycast(root.Position,Vector3.new(0,-10,0),params)
-			if ray and ray.Instance and ray.Instance:IsA("BasePart") then
-				if isGreenPart(ray.Instance) then
-					greenTouchPosition=root.Position
-					setStatus("緑ゾーン位置を保存",Color3.fromRGB(100,220,120))
-				end
-			end
-		end
-	end)
-end
+print("[Mrox P2] unwalk defined")
 
 -- ============================================================
--- バリデーション / レイヘルパー
+-- バリデーション + レイヘルパー
 -- ============================================================
 local function isFinite(n:number):boolean return n==n and n~=math.huge and n~=-math.huge end
 local function isValidPosition(pos:Vector3):boolean
 	if not(isFinite(pos.X) and isFinite(pos.Y) and isFinite(pos.Z)) then return false end
 	return pos.X>=SAFE_BOUNDS.min.X and pos.X<=SAFE_BOUNDS.max.X and pos.Y>=SAFE_BOUNDS.min.Y and pos.Y<=SAFE_BOUNDS.max.Y and pos.Z>=SAFE_BOUNDS.min.Z and pos.Z<=SAFE_BOUNDS.max.Z
 end
+
 local function makeRayParams():RaycastParams
 	local params=RaycastParams.new()
 	params.FilterType=Enum.RaycastFilterType.Exclude
-	local char=plr.Character
+	local char=player.Character
 	local list:{Instance}={}
 	if char then table.insert(list,char) end
 	params.FilterDescendantsInstances=list
 	params.IgnoreWater=true
 	return params
 end
+
 local function resolveTargetPosition(targetPos:Vector3):Vector3
 	local params=makeRayParams()
 	local origin=Vector3.new(targetPos.X,targetPos.Y+1,targetPos.Z)
-	local result=workspace:Raycast(origin,Vector3.new(0,-51,0),params)
+	local direction=Vector3.new(0,-51,0)
+	local result=workspace:Raycast(origin,direction,params)
 	if result then
-		return Vector3.new(targetPos.X,result.Position.Y+GROUND_OFFSET,targetPos.Z)
+		local groundY=result.Position.Y+GROUND_OFFSET
+		return Vector3.new(targetPos.X,groundY,targetPos.Z)
 	end
 	return targetPos
 end
+
 local function isBlocked(from:Vector3,to:Vector3):(boolean,RaycastResult?)
 	local params=makeRayParams()
 	local dir=to-from
@@ -744,6 +851,7 @@ local function disableDangerStates(humanoid:Humanoid)
 		humanoid:SetStateEnabled(Enum.HumanoidStateType.StrafingNoPhysics,false)
 	end)
 end
+
 local function restoreStates(humanoid:Humanoid)
 	pcall(function()
 		humanoid:SetStateEnabled(Enum.HumanoidStateType.FallingDown,true)
@@ -753,26 +861,33 @@ local function restoreStates(humanoid:Humanoid)
 	end)
 end
 
+print("[Mrox P2] helpers defined")
+
 -- ============================================================
--- WalkSpeed / Noclip / InfJump / NoGravity
+-- WalkSpeed ループ
 -- ============================================================
 local walkSpeedConn:RBXScriptConnection?=nil
 local function startWalkSpeedLoop()
 	if walkSpeedConn then walkSpeedConn:Disconnect() end
-	walkSpeedConn=RS.Stepped:Connect(function()
-		local char=plr.Character
+	walkSpeedConn=RunService.Stepped:Connect(function()
+		local char=player.Character
 		if not char then return end
 		local humanoid=char:FindFirstChildOfClass("Humanoid")
 		if humanoid and humanoid.WalkSpeed~=currentWalkSpeed then humanoid.WalkSpeed=currentWalkSpeed end
 	end)
 end
+pcall(startWalkSpeedLoop)
+
 local function applyWalkSpeedNow()
-	local char=plr.Character
+	local char=player.Character
 	if not char then return end
 	local humanoid=char:FindFirstChildOfClass("Humanoid")
 	if humanoid then humanoid.WalkSpeed=currentWalkSpeed end
 end
 
+-- ============================================================
+-- Noclip
+-- ============================================================
 local noclipConn:RBXScriptConnection?=nil
 local function setNoclip(enabled:boolean)
 	noclipEnabled=enabled
@@ -780,8 +895,8 @@ local function setNoclip(enabled:boolean)
 	persistConfig()
 	if enabled then
 		if noclipConn then noclipConn:Disconnect() end
-		noclipConn=RS.Stepped:Connect(function()
-			local char=plr.Character
+		noclipConn=RunService.Stepped:Connect(function()
+			local char=player.Character
 			if not char then return end
 			for _,part in ipairs(char:GetDescendants()) do
 				if part:IsA("BasePart") then part.CanCollide=false end
@@ -789,7 +904,7 @@ local function setNoclip(enabled:boolean)
 		end)
 	else
 		if noclipConn then noclipConn:Disconnect();noclipConn=nil end
-		local char=plr.Character
+		local char=player.Character
 		if char then
 			for _,part in ipairs(char:GetDescendants()) do
 				if part:IsA("BasePart") then part.CanCollide=true end
@@ -798,15 +913,19 @@ local function setNoclip(enabled:boolean)
 	end
 end
 
+-- ============================================================
+-- Infinite Jump
+-- ============================================================
 local infiniteJumpConn:RBXScriptConnection?=nil
 local infiniteJumpLoopConn:RBXScriptConnection?=nil
+
 local function doInfiniteJumpVelocity()
 	if not infiniteJumpEnabled then return end
 	pcall(function()
 		local now=os.clock()
 		if now-lastJumpTime<JUMP_COOLDOWN then return end
 		lastJumpTime=now
-		local char=plr.Character
+		local char=player.Character
 		if not char then return end
 		local humanoid=char:FindFirstChildOfClass("Humanoid")
 		local root=char:FindFirstChild("HumanoidRootPart")::BasePart?
@@ -818,6 +937,7 @@ local function doInfiniteJumpVelocity()
 		disableDangerStates(humanoid)
 	end)
 end
+
 local function setInfiniteJump(enabled:boolean)
 	infiniteJumpEnabled=enabled
 	if infiniteJumpConn then infiniteJumpConn:Disconnect();infiniteJumpConn=nil end
@@ -825,19 +945,23 @@ local function setInfiniteJump(enabled:boolean)
 	refreshToggles()
 	persistConfig()
 	if enabled then
-		infiniteJumpConn=UIS.JumpRequest:Connect(function()
+		infiniteJumpConn=UserInputService.JumpRequest:Connect(function()
 			if not infiniteJumpEnabled then return end
 			doInfiniteJumpVelocity()
 		end)
-		infiniteJumpLoopConn=RS.Heartbeat:Connect(function()
+		infiniteJumpLoopConn=RunService.Heartbeat:Connect(function()
 			if not infiniteJumpEnabled then return end
-			if not UIS:IsKeyDown(Enum.KeyCode.Space) then return end
+			if not UserInputService:IsKeyDown(Enum.KeyCode.Space) then return end
 			doInfiniteJumpVelocity()
 		end)
 	end
 end
 
+-- ============================================================
+-- No Gravity
+-- ============================================================
 local noGravityConn:RBXScriptConnection?=nil
+
 local function setNoGravity(enabled:boolean)
 	noGravityEnabled=enabled
 	refreshToggles()
@@ -845,7 +969,7 @@ local function setNoGravity(enabled:boolean)
 	if noGravityConn then noGravityConn:Disconnect();noGravityConn=nil end
 	if noGravityJumpRequestConn then noGravityJumpRequestConn:Disconnect();noGravityJumpRequestConn=nil end
 	if enabled then
-		local char=plr.Character
+		local char=player.Character
 		if not char then
 			setStatus("キャラクターが見つかりません",Color3.fromRGB(255,100,100))
 			noGravityEnabled=false;refreshToggles();return
@@ -864,12 +988,12 @@ local function setNoGravity(enabled:boolean)
 		humanoid.Health=humanoid.MaxHealth
 		disableDangerStates(humanoid)
 		noGravityHoldY=root.Position.Y
-		noGravityJumpRequestConn=UIS.JumpRequest:Connect(function()
+		noGravityJumpRequestConn=UserInputService.JumpRequest:Connect(function()
 			if not noGravityEnabled then return end
 			local now=os.clock()
 			if now-noGravityJumpCooldown<0.15 then return end
 			noGravityJumpCooldown=now
-			local c=plr.Character
+			local c=player.Character
 			if not c then return end
 			local r=c:FindFirstChild("HumanoidRootPart")::BasePart?
 			if not r then return end
@@ -877,9 +1001,9 @@ local function setNoGravity(enabled:boolean)
 			r.AssemblyLinearVelocity=Vector3.new(vel.X,NO_GRAVITY_JUMP_VELOCITY,vel.Z)
 			noGravityHoldY=r.Position.Y+4
 		end)
-		noGravityConn=RS.Stepped:Connect(function()
+		noGravityConn=RunService.Stepped:Connect(function()
 			if not noGravityEnabled then return end
-			local c=plr.Character
+			local c=player.Character
 			if not c then return end
 			local r=c:FindFirstChild("HumanoidRootPart")::BasePart?
 			local h=c:FindFirstChildOfClass("Humanoid")
@@ -889,9 +1013,9 @@ local function setNoGravity(enabled:boolean)
 			disableDangerStates(h)
 			if h.Health<h.MaxHealth then h.Health=h.MaxHealth end
 		end)
-		setStatus("No Gravity ON",Color3.fromRGB(0,140,220))
+		setStatus("No Gravity ON (高度維持・ジャンプ可)",Color3.fromRGB(0,140,220))
 	else
-		local char=plr.Character
+		local char=player.Character
 		if char then
 			local humanoid=char:FindFirstChildOfClass("Humanoid")
 			if humanoid then
@@ -905,7 +1029,11 @@ local function setNoGravity(enabled:boolean)
 				restoreStates(humanoid)
 			end
 		end
-		noGravitySavedMaxHealth=nil;noGravitySavedWalkSpeed=nil;noGravitySavedJumpPower=nil;noGravitySavedJumpHeight=nil;noGravityHoldY=nil
+		noGravitySavedMaxHealth=nil
+		noGravitySavedWalkSpeed=nil
+		noGravitySavedJumpPower=nil
+		noGravitySavedJumpHeight=nil
+		noGravityHoldY=nil
 		setStatus("No Gravity OFF",Color3.fromRGB(180,180,190))
 	end
 end
@@ -927,6 +1055,7 @@ local function getPromptPart(prompt:ProximityPrompt):BasePart?
 	end
 	return parent:FindFirstChildWhichIsA("BasePart",true)
 end
+
 local function isStealPrompt(prompt:ProximityPrompt):boolean return prompt.ActionText=="Steal" end
 
 local function triggerPrompt(prompt:ProximityPrompt)
@@ -959,6 +1088,7 @@ local function isOwnPlot(plot:Instance):boolean
 	if yourBase:IsA("BillboardGui") then return yourBase.Enabled==true end
 	return false
 end
+
 local function getOwnPlot():Model?
 	local plotsFolder=workspace:FindFirstChild("Plots")
 	if not plotsFolder then return nil end
@@ -1018,15 +1148,18 @@ end
 local function findClosestPrompt(pos:Vector3,radius:number):(ProximityPrompt?,number)
 	local closest:ProximityPrompt?=nil
 	local closestDist=radius
-	for _,item in ipairs(getAllStealPrompts()) do
+	local all=getAllStealPrompts()
+	for _,item in ipairs(all) do
 		local d=(item.pos-pos).Magnitude
 		if d<closestDist then closestDist=d;closest=item.prompt end
 	end
 	return closest,closestDist
 end
+
 local function findTargetPrompt(pos:Vector3,radius:number):(ProximityPrompt?,number)
 	if not selectedTargetUid then return nil,radius end
-	for _,item in ipairs(getAllStealPrompts()) do
+	local all=getAllStealPrompts()
+	for _,item in ipairs(all) do
 		if item.uid==selectedTargetUid then
 			local d=(item.pos-pos).Magnitude
 			if d<radius then return item.prompt,d end
@@ -1041,7 +1174,7 @@ local function runAutoGrab()
 		local now=os.clock()
 		if now-lastStealTime<STEAL_COOLDOWN then return end
 		lastStealTime=now
-		local char=plr.Character
+		local char=player.Character
 		local pos=Vector3.zero
 		if char then
 			local root=char:FindFirstChild("HumanoidRootPart")::BasePart?
@@ -1065,6 +1198,7 @@ local function runAutoGrab()
 		end
 	end)
 end
+
 local function setAutoGrab(enabled:boolean)
 	autoGrabEnabled=enabled
 	refreshToggles()
@@ -1072,7 +1206,7 @@ local function setAutoGrab(enabled:boolean)
 	if autoGrabConn then autoGrabConn:Disconnect();autoGrabConn=nil end
 	if enabled then
 		lastAutoGrabCheck=os.clock()
-		autoGrabConn=RS.Heartbeat:Connect(function()
+		autoGrabConn=RunService.Heartbeat:Connect(function()
 			if not autoGrabEnabled then return end
 			local now=os.clock()
 			if now-lastAutoGrabCheck>=AUTO_GRAB_INTERVAL then
@@ -1080,30 +1214,30 @@ local function setAutoGrab(enabled:boolean)
 				runAutoGrab()
 			end
 		end)
-		setStatus(("Auto Grab ON (%s)"):format(grabMode),Color3.fromRGB(255,100,180))
+		local modeText=grabMode=="All" and "All" or "Target"
+		setStatus(("Auto Grab ON (%s / 他拠点限定)"):format(modeText),Color3.fromRGB(255,100,180))
 	else
 		setStatus("Auto Grab OFF",Color3.fromRGB(180,180,190))
 	end
 end
 
 local function refreshTargetList()
-	local tlf=M.targetListFrame
-	for _,child in ipairs(tlf:GetChildren()) do
+	for _,child in ipairs(targetListFrame:GetChildren()) do
 		if child:IsA("TextButton") or child:IsA("Frame") then child:Destroy() end
 	end
 	detectedTargets={}
 	local all=getAllStealPrompts()
 	if #all==0 then
-		local lbl=Instance.new("TextLabel")
-		lbl.Size=UDim2.new(1,0,0,32)
-		lbl.BackgroundTransparency=1
-		lbl.Text="他拠点の盗み対象が見つかりません"
-		lbl.TextColor3=Color3.fromRGB(150,150,160)
-		lbl.Font=Enum.Font.Gotham
-		lbl.TextSize=M.FS_SMALL
-		lbl.Active=false
-		lbl.ZIndex=23
-		lbl.Parent=tlf
+		local noTargetLabel=Instance.new("TextLabel")
+		noTargetLabel.Size=UDim2.new(1,0,0,32)
+		noTargetLabel.BackgroundTransparency=1
+		noTargetLabel.Text="他拠点の盗み対象が見つかりません"
+		noTargetLabel.TextColor3=Color3.fromRGB(150,150,160)
+		noTargetLabel.Font=Enum.Font.Gotham
+		noTargetLabel.TextSize=FS_SMALL
+		noTargetLabel.Active=false
+		noTargetLabel.ZIndex=23
+		noTargetLabel.Parent=targetListFrame
 		return
 	end
 	for i,item in ipairs(all) do
@@ -1111,12 +1245,12 @@ local function refreshTargetList()
 		local btn=Instance.new("TextButton")
 		btn.Size=UDim2.new(1,0,0,30)
 		btn.LayoutOrder=i
-		btn.BackgroundColor3=(item.uid==selectedTargetUid) and M.BTN_ON_COLOR or M.BTN_OFF_COLOR
+		btn.BackgroundColor3=(item.uid==selectedTargetUid) and BTN_ON_COLOR or BTN_OFF_COLOR
 		btn.BorderSizePixel=0
 		btn.Text=""
 		btn.Active=true
 		btn.ZIndex=23
-		btn.Parent=tlf
+		btn.Parent=targetListFrame
 		local corner=Instance.new("UICorner")
 		corner.CornerRadius=UDim.new(0,5)
 		corner.Parent=btn
@@ -1127,7 +1261,7 @@ local function refreshTargetList()
 		nameLabel.Text=("%s [%s]"):format(item.name,item.plotName)
 		nameLabel.TextColor3=Color3.new(1,1,1)
 		nameLabel.Font=Enum.Font.Gotham
-		nameLabel.TextSize=M.FS_SMALL
+		nameLabel.TextSize=FS_SMALL
 		nameLabel.TextXAlignment=Enum.TextXAlignment.Left
 		nameLabel.TextTruncate=Enum.TextTruncate.AtEnd
 		nameLabel.Active=false
@@ -1140,7 +1274,7 @@ local function refreshTargetList()
 		earnLabel.Text=item.earn~="" and item.earn or "$0/s"
 		earnLabel.TextColor3=Color3.fromRGB(100,220,120)
 		earnLabel.Font=Enum.Font.GothamBold
-		earnLabel.TextSize=M.FS_SMALL-1
+		earnLabel.TextSize=FS_SMALL-1
 		earnLabel.TextXAlignment=Enum.TextXAlignment.Left
 		earnLabel.Active=false
 		earnLabel.ZIndex=24
@@ -1148,14 +1282,25 @@ local function refreshTargetList()
 		local uid=item.uid
 		btn.MouseButton1Click:Connect(function()
 			selectedTargetUid=uid
-			M.targetDisplayLabel.Text=("Target: %s"):format(item.name)
-			M.targetDisplayLabel.TextColor3=Color3.fromRGB(100,220,120)
+			targetDisplayLabel.Text=("Target: %s"):format(item.name)
+			targetDisplayLabel.TextColor3=Color3.fromRGB(100,220,120)
 			refreshTargetList()
 			persistConfig()
 			setStatus(("Target選択: %s"):format(item.name),Color3.fromRGB(100,220,120))
 		end)
 	end
 end
+
+task.spawn(function()
+	while true do
+		task.wait(1)
+		if grabWindow.Visible then
+			pcall(refreshTargetList)
+		end
+	end
+end)
+
+print("[Mrox P2] grab defined")
 
 -- ============================================================
 -- テレポート本体
@@ -1164,9 +1309,12 @@ local function cancelActive()
 	if activeConn then activeConn:Disconnect();activeConn=nil end
 	isTeleporting=false
 end
+
 local function gradualSnapToGround(char:Model,root:BasePart,targetY:number)
 	local params=makeRayParams()
-	local result=workspace:Raycast(root.Position,Vector3.new(0,-50,0),params)
+	local origin=root.Position
+	local dir=Vector3.new(0,-50,0)
+	local result=workspace:Raycast(origin,dir,params)
 	if not result then return end
 	local groundY=result.Position.Y+GROUND_OFFSET
 	if groundY>targetY+GROUND_OFFSET+1 then return end
@@ -1179,13 +1327,15 @@ local function gradualSnapToGround(char:Model,root:BasePart,targetY:number)
 	local basePos=root.Position
 	for step=1,GROUND_SNAP_STEPS do
 		local t=step/GROUND_SNAP_STEPS
-		local pos=Vector3.new(basePos.X,startY+deltaY*t,basePos.Z)
+		local newY=startY+deltaY*t
+		local pos=Vector3.new(basePos.X,newY,basePos.Z)
 		root.CFrame=CFrame.new(pos,pos+lookDir)
 		root.AssemblyLinearVelocity=Vector3.zero
 		root.AssemblyAngularVelocity=Vector3.zero
-		if step<GROUND_SNAP_STEPS then RS.Heartbeat:Wait() end
+		if step<GROUND_SNAP_STEPS then RunService.Heartbeat:Wait() end
 	end
 end
+
 local function holdPosition(root:BasePart,lookDir:Vector3,holdTime:number)
 	local holdStart=os.clock()
 	local holdPos=root.Position
@@ -1193,7 +1343,7 @@ local function holdPosition(root:BasePart,lookDir:Vector3,holdTime:number)
 	root.AssemblyLinearVelocity=Vector3.zero
 	root.AssemblyAngularVelocity=Vector3.zero
 	if holdTime<=0.05 then
-		RS.Heartbeat:Wait()
+		RunService.Heartbeat:Wait()
 		root.CFrame=CFrame.new(holdPos,holdPos+lookDir)
 		root.AssemblyLinearVelocity=Vector3.zero
 		root.AssemblyAngularVelocity=Vector3.zero
@@ -1203,9 +1353,13 @@ local function holdPosition(root:BasePart,lookDir:Vector3,holdTime:number)
 		root.CFrame=CFrame.new(holdPos,holdPos+lookDir)
 		root.AssemblyLinearVelocity=Vector3.zero
 		root.AssemblyAngularVelocity=Vector3.zero
-		RS.Heartbeat:Wait()
+		RunService.Heartbeat:Wait()
 	end
+	root.CFrame=CFrame.new(holdPos,holdPos+lookDir)
+	root.AssemblyLinearVelocity=Vector3.zero
+	root.AssemblyAngularVelocity=Vector3.zero
 end
+
 local function doInstantTeleport(char:Model,root:BasePart,targetPos:Vector3)
 	local humanoid=char:FindFirstChildOfClass("Humanoid")
 	if humanoid then disableDangerStates(humanoid) end
@@ -1250,21 +1404,23 @@ local function doTweenTeleport(char:Model,root:BasePart,targetPos:Vector3,speed:
 		local acc=0
 		for _,seg in ipairs(segments) do
 			if dist<=acc+seg.len then
-				return seg.from:Lerp(seg.to,(dist-acc)/seg.len)
+				local localT=(dist-acc)/seg.len
+				return seg.from:Lerp(seg.to,localT)
 			end
 			acc+=seg.len
 		end
 		return segments[#segments].to
 	end
 	local conn:RBXScriptConnection
-	conn=RS.Heartbeat:Connect(function()
-		if not plr.Character or plr.Character~=char then
+	conn=RunService.Heartbeat:Connect(function()
+		if not player.Character or player.Character~=char then
 			conn:Disconnect();activeConn=nil;isTeleporting=false;return
 		end
 		local elapsed=os.clock()-startTime
 		local alpha=math.clamp(elapsed/duration,0,1)
 		local eased=alpha*alpha*(3-2*alpha)
-		local currentPos=positionAtDistance(totalLen*eased)
+		local traveled=totalLen*eased
+		local currentPos=positionAtDistance(traveled)
 		root.CFrame=CFrame.new(currentPos,currentPos+lookDir)
 		root.AssemblyLinearVelocity=Vector3.zero
 		root.AssemblyAngularVelocity=Vector3.zero
@@ -1288,26 +1444,29 @@ local function doTweenTeleport(char:Model,root:BasePart,targetPos:Vector3,speed:
 end
 
 local function instantSteal()
-	local char=plr.Character
+	local char=player.Character
 	if not char then setStatus("キャラクターが見つかりません",Color3.fromRGB(255,100,100));return end
 	local humanoid=char:FindFirstChildOfClass("Humanoid")
 	local root=char:FindFirstChild("HumanoidRootPart")::BasePart?
 	if not humanoid or humanoid.Health<=0 or not root then setStatus("移動できません",Color3.fromRGB(255,100,100));return end
-	local tpTargetPos:Vector3?=greenTouchPosition
+	-- ★ TP先:リスポーン位置
+	local tpTargetPos:Vector3?=respawnTPPosition
 	if not tpTargetPos then
-		if hasSpawnPos then tpTargetPos=spawnPosition
-		else setStatus("緑ゾーン位置未取得 / 出現位置も未取得",Color3.fromRGB(255,200,100));return end
+		setStatus("リスポーン位置未取得",Color3.fromRGB(255,200,100))
+		return
 	end
 	local targetPrompt:ProximityPrompt?=nil
 	if selectedTargetUid then
-		for _,item in ipairs(getAllStealPrompts()) do
+		local all=getAllStealPrompts()
+		for _,item in ipairs(all) do
 			if item.uid==selectedTargetUid then targetPrompt=item.prompt;break end
 		end
 		if not targetPrompt then setStatus("Targetが見つかりません",Color3.fromRGB(255,200,100));return end
 	else
 		local myPos=root.Position
 		local bestDist=math.huge
-		for _,item in ipairs(getAllStealPrompts()) do
+		local all=getAllStealPrompts()
+		for _,item in ipairs(all) do
 			local d=(item.pos-myPos).Magnitude
 			if d<bestDist then bestDist=d;targetPrompt=item.prompt end
 		end
@@ -1329,7 +1488,7 @@ local function instantSteal()
 		end
 		task.spawn(function()
 			task.wait(AUTO_RETURN_DELAY)
-			if plr.Character~=char then
+			if player.Character~=char then
 				isTeleporting=false
 				lastTeleportTime=os.clock()
 				return
@@ -1352,12 +1511,36 @@ local function instantSteal()
 	end
 	if currentMode=="Instant" then
 		task.wait(0.05)
-		if plr.Character~=char then isTeleporting=false;return end
+		if player.Character~=char then isTeleporting=false;return end
 		doInstantTeleport(char,root,resolvedPos)
-		setStatus("Insta Steal 完了 (Instant)",Color3.fromRGB(100,220,120))
+		setStatus("Insta Steal 完了 (Instant) → リスポーン位置へ移動",Color3.fromRGB(100,220,120))
 		doAutoReturnIfNeeded()
 	else
-		doTweenTeleport(char,root,resolvedPos,currentSpeed,function() doAutoReturnIfNeeded() end)
+		doTweenTeleport(char,root,resolvedPos,currentSpeed,function()
+			doAutoReturnIfNeeded()
+		end)
+	end
+end
+
+local function teleportTo(targetPos:Vector3)
+	local now=os.clock()
+	if isTeleporting then setStatus("移動中です...",Color3.fromRGB(255,200,100));return end
+	if now-lastTeleportTime<COOLDOWN then setStatus("クールダウン中...",Color3.fromRGB(255,200,100));return end
+	if not isValidPosition(targetPos) then setStatus("座標が不正です",Color3.fromRGB(255,100,100));return end
+	local char=player.Character
+	if not char then setStatus("キャラクターが見つかりません",Color3.fromRGB(255,100,100));return end
+	local humanoid=char:FindFirstChildOfClass("Humanoid")
+	local root=char:FindFirstChild("HumanoidRootPart")::BasePart?
+	if not humanoid or humanoid.Health<=0 or not root then setStatus("移動できません",Color3.fromRGB(255,100,100));return end
+	local resolvedPos=resolveTargetPosition(targetPos)
+	isTeleporting=true
+	if currentMode=="Instant" then
+		doInstantTeleport(char,root,resolvedPos)
+		setStatus(("Instant: (%.0f, %.0f, %.0f)"):format(resolvedPos.X,resolvedPos.Y,resolvedPos.Z),Color3.fromRGB(100,220,120))
+		isTeleporting=false
+		lastTeleportTime=os.clock()
+	else
+		doTweenTeleport(char,root,resolvedPos,currentSpeed)
 	end
 end
 
@@ -1365,7 +1548,7 @@ local function forwardTeleport()
 	local now=os.clock()
 	if isTeleporting then setStatus("移動中です...",Color3.fromRGB(255,200,100));return end
 	if now-lastTeleportTime<COOLDOWN then setStatus("クールダウン中...",Color3.fromRGB(255,200,100));return end
-	local char=plr.Character
+	local char=player.Character
 	if not char then setStatus("キャラクターが見つかりません",Color3.fromRGB(255,100,100));return end
 	local humanoid=char:FindFirstChildOfClass("Humanoid")
 	local root=char:FindFirstChild("HumanoidRootPart")::BasePart?
@@ -1381,107 +1564,89 @@ local function forwardTeleport()
 	end
 	if forward.Magnitude<0.001 then forward=Vector3.new(0,0,-1) end
 	forward=forward.Unit
-	local targetPos=root.Position+forward*M.FORWARD_TP_DISTANCE
+	local targetPos=root.Position+forward*FORWARD_TP_DISTANCE
 	isTeleporting=true
 	doInstantTeleport(char,root,targetPos)
 	isTeleporting=false
 	lastTeleportTime=os.clock()
-	setStatus(("Forward TP: %.0f studs"):format(M.FORWARD_TP_DISTANCE),Color3.fromRGB(0,180,255))
+	setStatus(("Forward TP: %.0f studs"):format(FORWARD_TP_DISTANCE),Color3.fromRGB(0,180,255))
 end
 
 local function instantReset()
-	local char=plr.Character
+	local char=player.Character
 	if not char then setStatus("キャラクターが見つかりません",Color3.fromRGB(255,100,100));return end
 	local humanoid=char:FindFirstChildOfClass("Humanoid")
 	if not humanoid then setStatus("Humanoidが見つかりません",Color3.fromRGB(255,100,100));return end
 	setStatus("Instant Reset: リスポーン中...",Color3.fromRGB(200,60,60))
-	pcall(function() humanoid.Health=0 end)
+	pcall(function()
+		humanoid.Health=0
+	end)
 end
 
-local function scheduleSpawnSave(char:Model)
-	if spawnPosLocked then return end
+-- ★ リスポーン位置保存(初回のみロック)
+local function saveRespawnTPPosition(char:Model)
+	if respawnTPLocked then return end
 	task.spawn(function()
 		task.wait(SPAWN_SAVE_DELAY)
-		if plr.Character~=char then return end
-		if spawnPosLocked then return end
+		if player.Character~=char then return end
+		if respawnTPLocked then return end
 		local root=char:FindFirstChild("HumanoidRootPart")::BasePart?
 		if not root then return end
 		local resolved=resolveTargetPosition(root.Position)
-		spawnPosition=resolved
-		hasSpawnPos=true
-		spawnPosLocked=true
-		setStatus(("出現位置を保存: (%.0f, %.0f, %.0f)"):format(resolved.X,resolved.Y,resolved.Z),Color3.fromRGB(100,220,120))
+		respawnTPPosition=resolved
+		respawnTPLocked=true
+		setStatus(("リスポーン位置を保存: (%.0f, %.0f, %.0f)"):format(resolved.X,resolved.Y,resolved.Z),Color3.fromRGB(100,220,120))
 	end)
 end
 
--- ============================================================
--- スライダー処理
--- ============================================================
-local tweenDragging=false
-local wsDragging=false
-local grDragging=false
-
-local function updateTweenFromX(absX:number)
-	local barAbs=M.tweenSlider.bar.AbsolutePosition
-	local barW=M.tweenSlider.bar.AbsoluteSize.X
-	local f=math.clamp((absX-barAbs.X)/math.max(1,barW),0,1)
-	currentSpeed=fractionToSpeed(f)
-	updateTweenSliderUI(currentSpeed)
-end
-local function updateWsFromX(absX:number)
-	local barAbs=M.wsSlider.bar.AbsolutePosition
-	local barW=M.wsSlider.bar.AbsoluteSize.X
-	local f=math.clamp((absX-barAbs.X)/math.max(1,barW),0,1)
-	currentWalkSpeed=fractionToWs(f)
-	updateWsSliderUI(currentWalkSpeed)
-	applyWalkSpeedNow()
-end
-local function updateGrFromX(absX:number)
-	local barAbs=M.grabRadiusSlider.bar.AbsolutePosition
-	local barW=M.grabRadiusSlider.bar.AbsoluteSize.X
-	local f=math.clamp((absX-barAbs.X)/math.max(1,barW),0,1)
-	currentGrabRadius=fractionToRadius(f)
-	updateGrabRadiusUI(currentGrabRadius)
+-- ★ スクリプト実行時に1回リスポーン
+local function initialRespawnOnce()
+	if didInitialRespawn then return end
+	didInitialRespawn=true
+	local char=player.Character
+	if not char then return end
+	local humanoid=char:FindFirstChildOfClass("Humanoid")
+	if not humanoid then return end
+	setStatus("初回リスポーン中...",Color3.fromRGB(255,200,100))
+	pcall(function()
+		humanoid.Health=0
+	end)
 end
 
-local function setupSliders()
-	M.tweenSlider.bar.InputBegan:Connect(function(input)
-		if isPressInput(input) then tweenDragging=true;updateTweenFromX(inputVec(input).X) end
-	end)
-	M.wsSlider.bar.InputBegan:Connect(function(input)
-		if isPressInput(input) then wsDragging=true;updateWsFromX(inputVec(input).X) end
-	end)
-	M.grabRadiusSlider.bar.InputBegan:Connect(function(input)
-		if isPressInput(input) then grDragging=true;updateGrFromX(inputVec(input).X) end
-	end)
-	UIS.InputChanged:Connect(function(input)
-		if not isMoveInput(input) then return end
-		if tweenDragging then updateTweenFromX(inputVec(input).X) end
-		if wsDragging then updateWsFromX(inputVec(input).X) end
-		if grDragging then updateGrFromX(inputVec(input).X) end
-	end)
-	UIS.InputEnded:Connect(function(input)
-		if isPressInput(input) then
-			if tweenDragging or wsDragging or grDragging then persistConfig() end
-			tweenDragging=false;wsDragging=false;grDragging=false
-		end
-	end)
-end
+print("[Mrox P2] teleport functions defined")
 
 -- ============================================================
 -- ボタン接続
 -- ============================================================
-local function setupButtons()
-	M.tweenBtn.MouseButton1Click:Connect(function()
-		pcall(function() currentMode="Tween";updateModeButtons();persistConfig() end)
+if tweenBtn then
+	tweenBtn.MouseButton1Click:Connect(function()
+		pcall(function()
+			currentMode="Tween"
+			updateModeButtons()
+			persistConfig()
+		end)
 	end)
-	M.instantBtn.MouseButton1Click:Connect(function()
-		pcall(function() currentMode="Instant";updateModeButtons();persistConfig() end)
+end
+if instantBtn then
+	instantBtn.MouseButton1Click:Connect(function()
+		pcall(function()
+			currentMode="Instant"
+			updateModeButtons()
+			persistConfig()
+		end)
 	end)
-	M.teleportBtn.MouseButton1Click:Connect(function() pcall(function() instantSteal() end) end)
-	M.forwardTPBtn.MouseButton1Click:Connect(function() pcall(function() forwardTeleport() end) end)
-	M.instantResetBtn.MouseButton1Click:Connect(function() pcall(function() instantReset() end) end)
-	M.autoReturnBtn.MouseButton1Click:Connect(function()
+end
+if teleportBtn then
+	teleportBtn.MouseButton1Click:Connect(function() pcall(function() instantSteal() end) end)
+end
+if forwardTPBtn then
+	forwardTPBtn.MouseButton1Click:Connect(function() pcall(function() forwardTeleport() end) end)
+end
+if instantResetBtn then
+	instantResetBtn.MouseButton1Click:Connect(function() pcall(function() instantReset() end) end)
+end
+if autoReturnBtn then
+	autoReturnBtn.MouseButton1Click:Connect(function()
 		pcall(function()
 			autoReturnEnabled=not autoReturnEnabled
 			refreshToggles()
@@ -1489,141 +1654,277 @@ local function setupButtons()
 			setStatus(autoReturnEnabled and "Auto Return ON" or "Auto Return OFF",Color3.fromRGB(180,140,255))
 		end)
 	end)
-	M.noclipBtn.MouseButton1Click:Connect(function()
-		pcall(function() setNoclip(not noclipEnabled);setStatus(noclipEnabled and "Noclip ON" or "Noclip OFF",Color3.fromRGB(0,220,140)) end)
-	end)
-	M.infiniteJumpBtn.MouseButton1Click:Connect(function()
-		pcall(function() setInfiniteJump(not infiniteJumpEnabled);setStatus(infiniteJumpEnabled and "Infinite Jump ON" or "Infinite Jump OFF",Color3.fromRGB(0,220,140)) end)
-	end)
-	M.noGravityBtn.MouseButton1Click:Connect(function() pcall(function() setNoGravity(not noGravityEnabled) end) end)
-	M.autoGrabBtn.MouseButton1Click:Connect(function() pcall(function() setAutoGrab(not autoGrabEnabled) end) end)
-	M.optimizerBtn.MouseButton1Click:Connect(function() pcall(function() setOptimizer(not optimizerEnabled) end) end)
-	M.unwalkBtn.MouseButton1Click:Connect(function() pcall(function() setUnWalk(not unwalkEnabled) end) end)
-	M.openGrabWindowBtn.MouseButton1Click:Connect(function()
+end
+if noclipBtn then
+	noclipBtn.MouseButton1Click:Connect(function()
 		pcall(function()
-			M.grabWindow.Visible=not M.grabWindow.Visible
-			if M.grabWindow.Visible then refreshTargetList() end
+			setNoclip(not noclipEnabled)
+			setStatus(noclipEnabled and "Noclip ON" or "Noclip OFF",Color3.fromRGB(0,220,140))
 		end)
 	end)
-	M.resetConfigBtn.MouseButton1Click:Connect(function()
+end
+if infiniteJumpBtn then
+	infiniteJumpBtn.MouseButton1Click:Connect(function()
 		pcall(function()
-			if M.HAS_FILESYSTEM then
+			setInfiniteJump(not infiniteJumpEnabled)
+			setStatus(infiniteJumpEnabled and "Infinite Jump ON" or "Infinite Jump OFF",Color3.fromRGB(0,220,140))
+		end)
+	end)
+end
+if noGravityBtn then
+	noGravityBtn.MouseButton1Click:Connect(function() pcall(function() setNoGravity(not noGravityEnabled) end) end)
+end
+if autoGrabBtn then
+	autoGrabBtn.MouseButton1Click:Connect(function() pcall(function() setAutoGrab(not autoGrabEnabled) end) end)
+end
+if optimizerBtn then
+	optimizerBtn.MouseButton1Click:Connect(function() pcall(function() setOptimizer(not optimizerEnabled) end) end)
+end
+if unwalkBtn then
+	unwalkBtn.MouseButton1Click:Connect(function() pcall(function() setUnWalk(not unwalkEnabled) end) end)
+end
+if openGrabWindowBtn then
+	openGrabWindowBtn.MouseButton1Click:Connect(function()
+		pcall(function()
+			grabWindow.Visible=not grabWindow.Visible
+			if grabWindow.Visible then refreshTargetList() end
+		end)
+	end)
+end
+if resetConfigBtn then
+	resetConfigBtn.MouseButton1Click:Connect(function()
+		pcall(function()
+			if HAS_FILESYSTEM then
 				pcall(function()
-					local path=M.getConfigPath()
+					local path=getConfigPath()
 					if delfile and isfile and isfile(path) then delfile(path) end
 				end)
 			end
 			_G["MroxSABM_memoryConfig"]=nil
-			local DC=M.DEFAULT_CONFIG
-			currentMode=DC.currentMode
-			currentSpeed=DC.currentSpeed
-			autoReturnEnabled=DC.autoReturnEnabled
-			noclipEnabled=false;infiniteJumpEnabled=false;noGravityEnabled=false;autoGrabEnabled=false;optimizerEnabled=false;unwalkEnabled=false
-			currentWalkSpeed=DC.currentWalkSpeed
-			currentGrabRadius=DC.currentGrabRadius
-			grabMode=DC.grabMode
+			currentMode=DEFAULT_CONFIG.currentMode
+			currentSpeed=DEFAULT_CONFIG.currentSpeed
+			autoReturnEnabled=DEFAULT_CONFIG.autoReturnEnabled
+			noclipEnabled=false
+			infiniteJumpEnabled=false
+			noGravityEnabled=false
+			autoGrabEnabled=false
+			optimizerEnabled=false
+			unwalkEnabled=false
+			currentWalkSpeed=DEFAULT_CONFIG.currentWalkSpeed
+			currentGrabRadius=DEFAULT_CONFIG.currentGrabRadius
+			grabMode=DEFAULT_CONFIG.grabMode
 			selectedTargetUid=nil
-			INSTANT_HOLD_TIME=DC.INSTANT_HOLD_TIME
-			AUTO_RETURN_DELAY=DC.AUTO_RETURN_DELAY
-			SC.INSTANT_HOLD_TIME=DC.INSTANT_HOLD_TIME
-			SC.AUTO_RETURN_DELAY=DC.AUTO_RETURN_DELAY
-			updateModeButtons();refreshToggles()
-			updateTweenSliderUI(currentSpeed);updateWsSliderUI(currentWalkSpeed);updateGrabRadiusUI(currentGrabRadius);updateGrabModeButtons()
-			M.targetDisplayLabel.Text="Target: (未選択)";M.targetDisplayLabel.TextColor3=Color3.fromRGB(180,180,190)
+			INSTANT_HOLD_TIME=DEFAULT_CONFIG.INSTANT_HOLD_TIME
+			AUTO_RETURN_DELAY=DEFAULT_CONFIG.AUTO_RETURN_DELAY
+			SAVED_CONFIG.INSTANT_HOLD_TIME=DEFAULT_CONFIG.INSTANT_HOLD_TIME
+			SAVED_CONFIG.AUTO_RETURN_DELAY=DEFAULT_CONFIG.AUTO_RETURN_DELAY
+			updateModeButtons()
+			refreshToggles()
+			updateTweenSliderUI(currentSpeed)
+			updateWsSliderUI(currentWalkSpeed)
+			updateGrabRadiusUI(currentGrabRadius)
+			updateGrabModeButtons()
+			targetDisplayLabel.Text="Target: (未選択)"
+			targetDisplayLabel.TextColor3=Color3.fromRGB(180,180,190)
 			if noclipConn then noclipConn:Disconnect();noclipConn=nil end
 			if infiniteJumpConn then infiniteJumpConn:Disconnect();infiniteJumpConn=nil end
 			if infiniteJumpLoopConn then infiniteJumpLoopConn:Disconnect();infiniteJumpLoopConn=nil end
 			if noGravityConn then noGravityConn:Disconnect();noGravityConn=nil end
 			if noGravityJumpRequestConn then noGravityJumpRequestConn:Disconnect();noGravityJumpRequestConn=nil end
 			if autoGrabConn then autoGrabConn:Disconnect();autoGrabConn=nil end
+			if optimizerConn then optimizerConn:Disconnect();optimizerConn=nil end
 			if optimizerDescConn then optimizerDescConn:Disconnect();optimizerDescConn=nil end
 			if optimizerLightingConn then optimizerLightingConn:Disconnect();optimizerLightingConn=nil end
 			if unwalkConn then unwalkConn:Disconnect();unwalkConn=nil end
-			restoreOptimizer();restoreUnWalkNow();applyWalkSpeedNow()
+			restoreOptimizer()
+			restoreUnWalkNow()
+			applyWalkSpeedNow()
 			setStatus("Config Reset",Color3.fromRGB(255,150,150))
 		end)
 	end)
-	M.grabModeAllBtn.MouseButton1Click:Connect(function()
-		pcall(function() grabMode="All";updateGrabModeButtons();persistConfig();if autoGrabEnabled then setAutoGrab(true) end;setStatus("Grab Mode: All",Color3.fromRGB(100,220,120)) end)
+end
+if grabModeAllBtn then
+	grabModeAllBtn.MouseButton1Click:Connect(function()
+		pcall(function()
+			grabMode="All"
+			updateGrabModeButtons()
+			persistConfig()
+			if autoGrabEnabled then setAutoGrab(true) end
+			setStatus("Grab Mode: All",Color3.fromRGB(100,220,120))
+		end)
 	end)
-	M.grabModeTargetBtn.MouseButton1Click:Connect(function()
-		pcall(function() grabMode="Target";updateGrabModeButtons();persistConfig();if autoGrabEnabled then setAutoGrab(true) end;setStatus("Grab Mode: Target",Color3.fromRGB(255,150,200)) end)
+end
+if grabModeTargetBtn then
+	grabModeTargetBtn.MouseButton1Click:Connect(function()
+		pcall(function()
+			grabMode="Target"
+			updateGrabModeButtons()
+			persistConfig()
+			if autoGrabEnabled then setAutoGrab(true) end
+			setStatus("Grab Mode: Target",Color3.fromRGB(255,150,200))
+		end)
 	end)
-	M.scanTargetsBtn.MouseButton1Click:Connect(function()
-		pcall(function() refreshTargetList();setStatus(("Scanned: %d targets"):format(#detectedTargets),Color3.fromRGB(0,180,255)) end)
+end
+if scanTargetsBtn then
+	scanTargetsBtn.MouseButton1Click:Connect(function()
+		pcall(function()
+			refreshTargetList()
+			setStatus(("Scanned: %d targets"):format(#detectedTargets),Color3.fromRGB(0,180,255))
+		end)
 	end)
-	M.clearTargetBtn.MouseButton1Click:Connect(function()
+end
+if clearTargetBtn then
+	clearTargetBtn.MouseButton1Click:Connect(function()
 		pcall(function()
 			selectedTargetUid=nil
-			M.targetDisplayLabel.Text="Target: (未選択)"
-			M.targetDisplayLabel.TextColor3=Color3.fromRGB(180,180,190)
-			refreshTargetList();persistConfig()
+			targetDisplayLabel.Text="Target: (未選択)"
+			targetDisplayLabel.TextColor3=Color3.fromRGB(180,180,190)
+			refreshTargetList()
+			persistConfig()
 			setStatus("Target クリア",Color3.fromRGB(180,180,190))
 		end)
 	end)
 end
 
--- ============================================================
--- 初期化 / 起動
--- ============================================================
-local function init()
-	setupDragging()
-	setupSliders()
-	setupButtons()
+print("[Mrox P2] button connections done")
 
-	refreshToggles()
+-- ============================================================
+-- スライダー
+-- ============================================================
+local tweenDragging=false
+local function updateTweenFromX(absX:number)
+	local barAbs=tweenSlider.bar.AbsolutePosition
+	local barW=tweenSlider.bar.AbsoluteSize.X
+	local f=math.clamp((absX-barAbs.X)/math.max(1,barW),0,1)
+	currentSpeed=fractionToSpeed(f)
+	updateTweenSliderUI(currentSpeed)
+end
+if tweenSlider then
+	tweenSlider.bar.InputBegan:Connect(function(input)
+		if isPressInput(input) then
+			tweenDragging=true
+			updateTweenFromX(inputVec(input).X)
+		end
+	end)
+end
+UserInputService.InputChanged:Connect(function(input)
+	if not tweenDragging then return end
+	if not isMoveInput(input) then return end
+	updateTweenFromX(inputVec(input).X)
+end)
+
+local wsDragging=false
+local function updateWsFromX(absX:number)
+	local barAbs=wsSlider.bar.AbsolutePosition
+	local barW=wsSlider.bar.AbsoluteSize.X
+	local f=math.clamp((absX-barAbs.X)/math.max(1,barW),0,1)
+	currentWalkSpeed=fractionToWs(f)
+	updateWsSliderUI(currentWalkSpeed)
+	applyWalkSpeedNow()
+end
+if wsSlider then
+	wsSlider.bar.InputBegan:Connect(function(input)
+		if isPressInput(input) then
+			wsDragging=true
+			updateWsFromX(inputVec(input).X)
+		end
+	end)
+end
+UserInputService.InputChanged:Connect(function(input)
+	if not wsDragging then return end
+	if not isMoveInput(input) then return end
+	updateWsFromX(inputVec(input).X)
+end)
+
+local grDragging=false
+local function updateGrFromX(absX:number)
+	local barAbs=grabRadiusSlider.bar.AbsolutePosition
+	local barW=grabRadiusSlider.bar.AbsoluteSize.X
+	local f=math.clamp((absX-barAbs.X)/math.max(1,barW),0,1)
+	currentGrabRadius=fractionToRadius(f)
+	updateGrabRadiusUI(currentGrabRadius)
+end
+if grabRadiusSlider then
+	grabRadiusSlider.bar.InputBegan:Connect(function(input)
+		if isPressInput(input) then
+			grDragging=true
+			updateGrFromX(inputVec(input).X)
+		end
+	end)
+end
+UserInputService.InputChanged:Connect(function(input)
+	if not grDragging then return end
+	if not isMoveInput(input) then return end
+	updateGrFromX(inputVec(input).X)
+end)
+
+UserInputService.InputEnded:Connect(function(input)
+	if isPressInput(input) then
+		if tweenDragging or wsDragging or grDragging then persistConfig() end
+		tweenDragging=false
+		wsDragging=false
+		grDragging=false
+	end
+end)
+
+print("[Mrox P2] sliders done")
+
+-- ============================================================
+-- キャラクター出現時
+-- ============================================================
+pcall(function()
+	player.CharacterAdded:Connect(function(char)
+		cancelActive()
+		lastTeleportTime=0
+		if not respawnTPLocked then
+			saveRespawnTPPosition(char)
+		end
+		if noGravityEnabled then
+			task.wait(0.2)
+			local humanoid=char:FindFirstChildOfClass("Humanoid")
+			if humanoid then
+				humanoid.MaxHealth=1e9
+				humanoid.Health=humanoid.MaxHealth
+				disableDangerStates(humanoid)
+			end
+		end
+		if unwalkEnabled then
+			task.wait(0.2)
+			applyUnWalkNow()
+		end
+	end)
+	if player.Character then
+		if not respawnTPLocked then
+			saveRespawnTPPosition(player.Character)
+		end
+	end
+end)
+
+-- 起動時復元
+pcall(function()
+	if noclipEnabled then task.spawn(function() task.wait(1);setNoclip(true) end) end
+	if infiniteJumpEnabled then task.spawn(function() task.wait(1);setInfiniteJump(true) end) end
+	if noGravityEnabled then task.spawn(function() task.wait(1);setNoGravity(true) end) end
+	if autoGrabEnabled then task.spawn(function() task.wait(1);setAutoGrab(true) end) end
+	if optimizerEnabled then task.spawn(function() task.wait(1);setOptimizer(true) end) end
+	if unwalkEnabled then task.spawn(function() task.wait(1);setUnWalk(true) end) end
 	updateModeButtons()
-	updateGrabModeButtons()
+	refreshToggles()
 	updateTweenSliderUI(currentSpeed)
 	updateWsSliderUI(currentWalkSpeed)
 	updateGrabRadiusUI(currentGrabRadius)
-	M.switchTab("Steal")
+	updateGrabModeButtons()
+	applyWalkSpeedNow()
+end)
 
-	pcall(startWalkSpeedLoop)
+-- ★ 初回リスポーン(1回だけ)
+task.spawn(function()
+	task.wait(0.5)
+	initialRespawnOnce()
+end)
 
-	pcall(function()
-		plr.CharacterAdded:Connect(function(char)
-			cancelActive()
-			lastTeleportTime=0
-			if not greenTouchPosition then setupGreenTouchDetection(char) end
-			if noGravityEnabled then
-				task.wait(0.2)
-				local humanoid=char:FindFirstChildOfClass("Humanoid")
-				if humanoid then humanoid.MaxHealth=1e9;humanoid.Health=humanoid.MaxHealth;disableDangerStates(humanoid) end
-			end
-			if unwalkEnabled then task.wait(0.2);applyUnWalkNow() end
-			scheduleSpawnSave(char)
-		end)
-		if plr.Character then
-			if not greenTouchPosition then setupGreenTouchDetection(plr.Character) end
-			scheduleSpawnSave(plr.Character)
-		end
-	end)
-
-	task.spawn(function()
-		while true do
-			task.wait(1)
-			if M.grabWindow.Visible then pcall(refreshTargetList) end
-		end
-	end)
-
-	pcall(function()
-		if noclipEnabled then task.spawn(function() task.wait(1);setNoclip(true) end) end
-		if infiniteJumpEnabled then task.spawn(function() task.wait(1);setInfiniteJump(true) end) end
-		if noGravityEnabled then task.spawn(function() task.wait(1);setNoGravity(true) end) end
-		if autoGrabEnabled then task.spawn(function() task.wait(1);setAutoGrab(true) end) end
-		if optimizerEnabled then task.spawn(function() task.wait(1);setOptimizer(true) end) end
-		if unwalkEnabled then task.spawn(function() task.wait(1);setUnWalk(true) end) end
-		updateModeButtons();refreshToggles()
-		updateTweenSliderUI(currentSpeed);updateWsSliderUI(currentWalkSpeed);updateGrabRadiusUI(currentGrabRadius);updateGrabModeButtons()
-		applyWalkSpeedNow()
-	end)
-
-	task.spawn(function()
-		task.wait(0.5)
-		local savedMsg=M.HAS_FILESYSTEM and "設定を自動保存" or "メモリ内保存"
-		setStatus(("Mrox SABM v16 起動完了 [%s] (%s)"):format(M.DEVICE_TYPE,savedMsg),Color3.fromRGB(0,220,140))
-	end)
-end
-
-init()
+task.spawn(function()
+	task.wait(0.5)
+	local savedMsg=HAS_FILESYSTEM and "設定を自動保存" or "メモリ内保存"
+	setStatus(("Mrox SABM v16 起動完了 [%s] (%s)"):format(DEVICE_TYPE,savedMsg),Color3.fromRGB(0,220,140))
+end)
