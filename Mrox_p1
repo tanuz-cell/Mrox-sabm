@@ -76,7 +76,6 @@ screenGui.IgnoreGuiInset=false
 screenGui.Enabled=true
 screenGui.Parent=playerGui
 
--- ★ mainFrame.Active=true(必須: falseだと子孫が入力を受け取れない)
 local mainFrame=Instance.new("Frame")
 mainFrame.Name="MainFrame"
 mainFrame.Size=UDim2.new(0,UI_WIDTH,0,UI_HEIGHT)
@@ -167,13 +166,12 @@ mroxBtn.Active=true
 mroxBtn.ZIndex=11
 mroxBtn.Parent=minimizedFrame
 
--- ★ tabBar.Active=false(子ボタンにタッチを通す)
 local tabBar=Instance.new("Frame")
 tabBar.Size=UDim2.new(1,-12,0,22)
 tabBar.Position=UDim2.new(0,6,0,28)
 tabBar.BackgroundColor3=Color3.fromRGB(50,50,58)
 tabBar.BorderSizePixel=0
-tabBar.Active=false
+tabBar.Active=true
 tabBar.ZIndex=3
 tabBar.Parent=mainFrame
 
@@ -202,22 +200,20 @@ for i,name in ipairs(TAB_NAMES) do
 	tabButtons[name]=btn
 end
 
--- ★ pageContainer.Active=false(透明Frameがタッチを吸わないように)
 local pageContainer=Instance.new("Frame")
 pageContainer.Size=UDim2.new(1,-12,1,-76)
 pageContainer.Position=UDim2.new(0,6,0,54)
 pageContainer.BackgroundTransparency=1
-pageContainer.Active=false
+pageContainer.Active=true
 pageContainer.ZIndex=2
 pageContainer.Parent=mainFrame
 
--- ★ page.Active=false(透明Frameがタッチを吸わないように)
 for _,name in ipairs(TAB_NAMES) do
 	local page=Instance.new("Frame")
 	page.Size=UDim2.new(1,0,1,0)
 	page.Position=UDim2.new(0,0,0,0)
 	page.BackgroundTransparency=1
-	page.Active=false
+	page.Active=true
 	page.Visible=false
 	page.ZIndex=2
 	page.Parent=pageContainer
@@ -389,13 +385,12 @@ perfNote.Active=false
 perfNote.ZIndex=5
 perfNote.Parent=perfPage
 
--- ★ grabWindow.Active=false(子ボタンにタッチを通す)
 local grabWindow=Instance.new("Frame")
 grabWindow.Size=UDim2.new(0,230,0,320)
 grabWindow.Position=UDim2.new(0.5,-350,0.5,-160)
 grabWindow.BackgroundColor3=Color3.fromRGB(35,35,42)
 grabWindow.BorderSizePixel=0
-grabWindow.Active=false
+grabWindow.Active=true
 grabWindow.ClipsDescendants=true
 grabWindow.Visible=false
 grabWindow.ZIndex=20
@@ -516,9 +511,6 @@ listPadding.Parent=targetListFrame
 
 targetListFrame.AutomaticCanvasSize=Enum.AutomaticSize.Y
 
--- ============================================================
--- Movement パネル(A★ctive=false)
--- ============================================================
 local MOVEMENT_BTN_W=130
 local MOVEMENT_BTN_H=28
 local MOVEMENT_PAD=6
@@ -533,7 +525,7 @@ movementPanel.Position=UDim2.new(1,-movementPanelW-10,0.5,-movementPanelH/2)
 movementPanel.BackgroundColor3=Color3.fromRGB(25,25,30)
 movementPanel.BackgroundTransparency=0.25
 movementPanel.BorderSizePixel=0
-movementPanel.Active=false
+movementPanel.Active=true
 movementPanel.ZIndex=50
 movementPanel.Parent=screenGui
 
@@ -584,7 +576,6 @@ statusLabel.Active=false
 statusLabel.ZIndex=5
 statusLabel.Parent=mainFrame
 
--- ★ エクスポート
 _G.MROX=_G.MROX or {}
 local M=_G.MROX
 M.Players=Players
