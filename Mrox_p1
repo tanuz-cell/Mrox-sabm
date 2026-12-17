@@ -14,7 +14,6 @@ local IS_TABLET=UserInputService.TouchEnabled and UserInputService.KeyboardEnabl
 local IS_PC=UserInputService.KeyboardEnabled and not UserInputService.TouchEnabled
 local DEVICE_TYPE=IS_PC and "PC" or (IS_TABLET and "Tablet" or "Mobile")
 
--- ★ PCサイズを一段階拡大
 local UI_WIDTH=IS_PC and 300 or (IS_TABLET and 230 or 200)
 local UI_HEIGHT=IS_PC and 460 or (IS_TABLET and 360 or 330)
 local BW=IS_PC and 265 or (IS_TABLET and 200 or 180)
@@ -34,7 +33,7 @@ local function getConfigPath():string
 	return ("MroxSABM_config_%d.json"):format(player.UserId)
 end
 
-local DEFAULT_CONFIG={currentMode="Tween",currentSpeed=200,autoReturnEnabled=false,noclipEnabled=false,infiniteJumpEnabled=false,noGravityEnabled=false,autoGrabEnabled=false,optimizerEnabled=false,unwalkEnabled=false,currentWalkSpeed=30,currentGrabRadius=20,grabMode="All",selectedTargetUid=nil,INSTANT_HOLD_TIME=0.05,AUTO_RETURN_DELAY=0.1}
+local DEFAULT_CONFIG={currentMode="Tween",currentSpeed=200,autoReturnEnabled=false,noclipEnabled=false,infiniteJumpEnabled=false,noGravityEnabled=false,autoGrabEnabled=false,autoDefenseEnabled=false,optimizerEnabled=false,unwalkEnabled=false,currentWalkSpeed=30,currentGrabRadius=20,grabMode="All",selectedTargetUid=nil,INSTANT_HOLD_TIME=0.05,AUTO_RETURN_DELAY=0.1}
 
 local function loadConfig():{[string]:any}
 	if HAS_FILESYSTEM then
@@ -353,11 +352,12 @@ local tweenSlider=makeSlider(stealPage,tweenSliderY,("Tween Speed: %d"):format(S
 local togglePage=tabPages["Toggles"]
 local TOGGLE_TOP=2
 local TOGGLE_STEP=BH+GAP
-local togglesCount=4
+local togglesCount=5
 local noclipBtn=makeButton(togglePage,"Noclip: OFF",0,TOGGLE_TOP+TOGGLE_STEP*0,BW,BH,BTN_OFF_COLOR)
 local infiniteJumpBtn=makeButton(togglePage,"Inf Jump: OFF",0,TOGGLE_TOP+TOGGLE_STEP*1,BW,BH,BTN_OFF_COLOR)
 local noGravityBtn=makeButton(togglePage,"No Gravity: OFF",0,TOGGLE_TOP+TOGGLE_STEP*2,BW,BH,BTN_OFF_COLOR)
 local autoGrabBtn=makeButton(togglePage,"Auto Grab: OFF",0,TOGGLE_TOP+TOGGLE_STEP*3,BW,BH,BTN_OFF_COLOR)
+local autoDefenseBtn=makeButton(togglePage,"Auto Defense: OFF",0,TOGGLE_TOP+TOGGLE_STEP*4,BW,BH,BTN_OFF_COLOR)
 local afterTogglesY=TOGGLE_TOP+TOGGLE_STEP*togglesCount+8
 local wsSlider=makeSlider(togglePage,afterTogglesY,("WalkSpeed: %d"):format(SAVED_CONFIG.currentWalkSpeed or 30),SAVED_CONFIG.currentWalkSpeed or 30)
 local grabRadiusSliderY=afterTogglesY+SLIDER_BLOCK_H+SLIDER_GAP
@@ -627,6 +627,7 @@ M.noclipBtn=noclipBtn
 M.infiniteJumpBtn=infiniteJumpBtn
 M.noGravityBtn=noGravityBtn
 M.autoGrabBtn=autoGrabBtn
+M.autoDefenseBtn=autoDefenseBtn
 M.optimizerBtn=optimizerBtn
 M.unwalkBtn=unwalkBtn
 M.openGrabWindowBtn=openGrabWindowBtn
