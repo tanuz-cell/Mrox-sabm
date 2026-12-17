@@ -1,5 +1,5 @@
 -- ============================================================
---  Mrox SABM script Part 2 (テーブル集約 + 修正反映)
+--  Mrox SABM script Part 2 (テーブル集約 + AutoDefense)
 -- ============================================================
 print("[Mrox P2] start")
 
@@ -34,6 +34,7 @@ local UI={
 	infiniteJumpBtn=M.infiniteJumpBtn,
 	noGravityBtn=M.noGravityBtn,
 	autoGrabBtn=M.autoGrabBtn,
+	autoDefenseBtn=M.autoDefenseBtn,
 	optimizerBtn=M.optimizerBtn,
 	unwalkBtn=M.unwalkBtn,
 	openGrabWindowBtn=M.openGrabWindowBtn,
@@ -71,6 +72,7 @@ local S={
 	infiniteJumpEnabled=SAVED.infiniteJumpEnabled or false,
 	noGravityEnabled=SAVED.noGravityEnabled or false,
 	autoGrabEnabled=SAVED.autoGrabEnabled or false,
+	autoDefenseEnabled=SAVED.autoDefenseEnabled or false,
 	optimizerEnabled=SAVED.optimizerEnabled or false,
 	optimizerLevel=0,
 	unwalkEnabled=SAVED.unwalkEnabled or false,
@@ -115,6 +117,8 @@ local S={
 	optLightingConn=nil,
 	optTerrainColors=nil,
 	optSavedQuality=nil,
+	autoDefenseConn=nil,
+	autoDefenseLastAttack=0,
 }
 
 local CONST={
@@ -135,6 +139,11 @@ local CONST={
 	AUTO_RETURN_DELAY=SAVED.AUTO_RETURN_DELAY or 0.1,
 	NO_GRAVITY_JUMP_VELOCITY=50,
 	MIN_DRAG_THRESHOLD=6,
+	AUTO_DEFENSE_INTERVAL=0.2,
+	AUTO_DEFENSE_RADIUS=12,
+	AUTO_DEFENSE_ATTACK_COUNT=3,
+	AUTO_DEFENSE_ATTACK_DELAY=0.15,
+	TELEPORT_STUCK_TIMEOUT=2.0,
 }
 
 local F={}
@@ -180,6 +189,7 @@ function F.persistConfig()
 	SAVED.infiniteJumpEnabled=S.infiniteJumpEnabled
 	SAVED.noGravityEnabled=S.noGravityEnabled
 	SAVED.autoGrabEnabled=S.autoGrabEnabled
+	SAVED.autoDefenseEnabled=S.autoDefenseEnabled
 	SAVED.optimizerEnabled=S.optimizerEnabled
 	SAVED.unwalkEnabled=S.unwalkEnabled
 	SAVED.currentWalkSpeed=S.currentWalkSpeed
@@ -291,6 +301,7 @@ function F.refreshToggles()
 	F.updateToggle(UI.infiniteJumpBtn,"Inf Jump",S.infiniteJumpEnabled)
 	F.updateToggle(UI.noGravityBtn,"No Gravity",S.noGravityEnabled)
 	F.updateToggle(UI.autoGrabBtn,"Auto Grab",S.autoGrabEnabled)
+	F.updateToggle(UI.autoDefenseBtn,"Auto Defense",S.autoDefenseEnabled)
 	F.updateToggle(UI.unwalkBtn,"UnWalk",S.unwalkEnabled)
 	F.updateToggle(UI.autoReturnBtn,"Auto Return",S.autoReturnEnabled)
 	F.updateOptimizerButton()
@@ -829,7 +840,6 @@ function F.startWalkSpeedLoop()
 		if not char then return end
 		local humanoid=char:FindFirstChildOfClass("Humanoid")
 		if not humanoid then return end
-		-- ★ No Gravity 有効中は WalkSpeed を上書きしない
 		if S.noGravityEnabled then return end
 		if humanoid.WalkSpeed~=S.currentWalkSpeed then
 			humanoid.WalkSpeed=S.currentWalkSpeed
@@ -883,7 +893,6 @@ function F.doInfiniteJumpVelocity()
 		local vel=root.AssemblyLinearVelocity
 		root.AssemblyLinearVelocity=Vector3.new(vel.X,CONST.JUMP_VELOCITY,vel.Z)
 		F.disableDangerStates(humanoid)
-		-- ★ WalkSpeed は触らない
 	end)
 end
 
@@ -983,7 +992,7 @@ function F.setNoGravity(enabled)
 end
 
 -- ============================================================
--- Auto Grab (対象検出を緩和)
+-- Auto Grab
 -- ============================================================
 function F.getPromptPart(prompt):BasePart?
 	local parent=prompt.Parent
@@ -998,7 +1007,6 @@ function F.getPromptPart(prompt):BasePart?
 	return parent:FindFirstChildWhichIsA("BasePart",true)
 end
 
--- ★ ActionTextの厳密一致をやめ、Steal/Grab/盗/収集を含むプロンプトを対象に
 function F.isStealPrompt(prompt):boolean
 	local at=prompt.ActionText or ""
 	local ot=prompt.ObjectText or ""
@@ -1071,7 +1079,6 @@ function F.extractEarnText(plot,part,prompt):string
 	return best
 end
 
--- ★ Plotsフォルダが無い場合のフォールバック付き
 function F.getAllStealPrompts()
 	local list={}
 	local idx=0
@@ -1282,6 +1289,183 @@ function F.refreshTargetList()
 end
 
 -- ============================================================
+-- Auto Defense
+-- ============================================================
+function F.isGrabbingBrainrot():boolean
+	local char=player.Character
+	if not char then return false end
+	local humanoid=char:FindFirstChildOfClass("Humanoid")
+	if not humanoid then return false end
+	for _,child in ipairs(char:GetChildren()) do
+		if child:IsA("Tool") then
+			return true
+		end
+	end
+	local state=humanoid:GetState()
+	if state==Enum.HumanoidStateType.PlatformStanding then
+		return true
+	end
+	return false
+end
+
+function F.getOwnPlotStealPrompts()
+	local list={}
+	local plotsFolder=workspace:FindFirstChild("Plots")
+	if not plotsFolder then return list end
+	for _,plot in ipairs(plotsFolder:GetChildren()) do
+		if plot:IsA("Model") and F.isOwnPlot(plot) then
+			for _,desc in ipairs(plot:GetDescendants()) do
+				if desc:IsA("ProximityPrompt") and desc.Enabled and F.isStealPrompt(desc) then
+					local part=F.getPromptPart(desc)
+					if part then
+						table.insert(list,{prompt=desc,part=part,pos=part.Position})
+					end
+				end
+			end
+		end
+	end
+	return list
+end
+
+function F.findThiefNearPrompt(promptPart,radius:number)
+	local bestPlayer=nil
+	local bestDist=radius
+	for _,plr in ipairs(Players:GetPlayers()) do
+		if plr~=player then
+			local char=plr.Character
+			if char then
+				local root=char:FindFirstChild("HumanoidRootPart")
+				if root then
+					local d=(root.Position-promptPart.Position).Magnitude
+					if d<bestDist then
+						bestDist=d
+						bestPlayer=plr
+					end
+				end
+			end
+		end
+	end
+	return bestPlayer,bestDist
+end
+
+function F.equipBat()
+	local char=player.Character
+	if not char then return nil end
+	local backpack=player:FindFirstChildOfClass("Backpack")
+	local bat=nil
+	if backpack then
+		for _,tool in ipairs(backpack:GetChildren()) do
+			if tool:IsA("Tool") and (tool.Name:lower():find("bat") or tool.Name:lower():find("sword") or tool.Name:lower():find("stick") or tool.Name:lower():find("club")) then
+				bat=tool
+				break
+			end
+		end
+	end
+	if not bat then
+		for _,tool in ipairs(char:GetChildren()) do
+			if tool:IsA("Tool") and (tool.Name:lower():find("bat") or tool.Name:lower():find("sword") or tool.Name:lower():find("stick") or tool.Name:lower():find("club")) then
+				bat=tool
+				break
+			end
+		end
+	end
+	if not bat then
+		if backpack then
+			for _,tool in ipairs(backpack:GetChildren()) do
+				if tool:IsA("Tool") then bat=tool;break end
+			end
+		end
+		if not bat then
+			for _,tool in ipairs(char:GetChildren()) do
+				if tool:IsA("Tool") then bat=tool;break end
+			end
+		end
+	end
+	if bat then
+		pcall(function()
+			local humanoid=char:FindFirstChildOfClass("Humanoid")
+			if humanoid then
+				humanoid:EquipTool(bat)
+			end
+		end)
+	end
+	return bat
+end
+
+function F.activateBat()
+	local char=player.Character
+	if not char then return end
+	local tool=nil
+	for _,child in ipairs(char:GetChildren()) do
+		if child:IsA("Tool") then tool=child;break end
+	end
+	if not tool then
+		tool=F.equipBat()
+	end
+	if tool then
+		pcall(function()
+			tool:Activate()
+		end)
+	end
+end
+
+function F.doAutoDefense()
+	if not S.autoDefenseEnabled then return end
+	if S.isTeleporting then return end
+	if F.isGrabbingBrainrot() then return end
+	local now=os.clock()
+	if now-S.autoDefenseLastAttack<CONST.AUTO_DEFENSE_INTERVAL then return end
+	local prompts=F.getOwnPlotStealPrompts()
+	if #prompts==0 then return end
+	local thief=nil
+	local thiefPromptPart=nil
+	for _,item in ipairs(prompts) do
+		local plr,d=F.findThiefNearPrompt(item.part,CONST.AUTO_DEFENSE_RADIUS)
+		if plr then
+			thief=plr
+			thiefPromptPart=item.part
+			break
+		end
+	end
+	if not thief then return end
+	local thiefChar=thief.Character
+	if not thiefChar then return end
+	local thiefRoot=thiefChar:FindFirstChild("HumanoidRootPart")
+	if not thiefRoot then return end
+	local myChar=player.Character
+	if not myChar then return end
+	local myRoot=myChar:FindFirstChild("HumanoidRootPart")
+	if not myRoot then return end
+	S.autoDefenseLastAttack=now
+	F.doInstantTeleport(myChar,myRoot,thiefRoot.Position)
+	F.activateBat()
+	task.spawn(function()
+		for _=1,CONST.AUTO_DEFENSE_ATTACK_COUNT-1 do
+			task.wait(CONST.AUTO_DEFENSE_ATTACK_DELAY)
+			if not S.autoDefenseEnabled then return end
+			F.activateBat()
+		end
+	end)
+	F.setStatus(("Auto Defense: %s を攻撃"):format(thief.Name),Color3.fromRGB(255,100,100))
+end
+
+function F.setAutoDefense(enabled)
+	S.autoDefenseEnabled=enabled
+	F.refreshToggles()
+	F.persistConfig()
+	if S.autoDefenseConn then S.autoDefenseConn:Disconnect();S.autoDefenseConn=nil end
+	if enabled then
+		S.autoDefenseConn=RunService.Heartbeat:Connect(function()
+			if not S.autoDefenseEnabled then return end
+			pcall(F.doAutoDefense)
+		end)
+		F.setStatus("Auto Defense ON",Color3.fromRGB(255,100,100))
+	else
+		F.setStatus("Auto Defense OFF",Color3.fromRGB(180,180,190))
+	end
+end
+
+-- ============================================================
 -- テレポート本体
 -- ============================================================
 function F.cancelActive()
@@ -1409,11 +1593,12 @@ function F.doTweenTeleport(char,root,targetPos,speed,onComplete)
 			root.CFrame=CFrame.new(targetPos,targetPos+lookDir)
 			root.AssemblyLinearVelocity=Vector3.zero
 			root.AssemblyAngularVelocity=Vector3.zero
+			-- ★ 先にisTeleportingをfalseにする
+			S.isTeleporting=false
+			S.lastTeleportTime=os.clock()
 			F.gradualSnapToGround(char,root,targetPos.Y)
 			task.wait(0.02)
 			F.restoreStates(humanoid)
-			S.isTeleporting=false
-			S.lastTeleportTime=os.clock()
 			local finalPos=root.Position
 			F.setStatus(("到着: (%.0f, %.0f, %.0f)"):format(finalPos.X,finalPos.Y,finalPos.Z),Color3.fromRGB(100,220,120))
 			if onComplete then onComplete() end
@@ -1428,6 +1613,10 @@ function F.instantSteal()
 	local humanoid=char:FindFirstChildOfClass("Humanoid")
 	local root=char:FindFirstChild("HumanoidRootPart")
 	if not humanoid or humanoid.Health<=0 or not root then F.setStatus("移動できません",Color3.fromRGB(255,100,100));return end
+	-- ★ セーフティ: 前回から一定時間経過していればisTeleportingを強制リセット
+	if S.isTeleporting and (os.clock()-S.lastTeleportTime)>CONST.TELEPORT_STUCK_TIMEOUT then
+		F.cancelActive()
+	end
 	local tpTargetPos=S.respawnTPPosition
 	if not tpTargetPos then
 		F.setStatus("リスポーン位置未取得",Color3.fromRGB(255,200,100))
@@ -1491,6 +1680,8 @@ function F.instantSteal()
 		task.wait(0.05)
 		if player.Character~=char then S.isTeleporting=false;return end
 		F.doInstantTeleport(char,root,resolvedPos)
+		S.isTeleporting=false
+		S.lastTeleportTime=os.clock()
 		F.setStatus("Insta Steal 完了 (Instant) → リスポーン位置へ移動",Color3.fromRGB(100,220,120))
 		doAutoReturnIfNeeded()
 	else
@@ -1668,6 +1859,9 @@ end
 if UI.autoGrabBtn then
 	UI.autoGrabBtn.MouseButton1Click:Connect(function() pcall(function() F.setAutoGrab(not S.autoGrabEnabled) end) end)
 end
+if UI.autoDefenseBtn then
+	UI.autoDefenseBtn.MouseButton1Click:Connect(function() pcall(function() F.setAutoDefense(not S.autoDefenseEnabled) end) end)
+end
 if UI.optimizerBtn then
 	UI.optimizerBtn.MouseButton1Click:Connect(function() pcall(function() F.cycleOptimizer() end) end)
 end
@@ -1699,6 +1893,7 @@ if UI.resetConfigBtn then
 			S.infiniteJumpEnabled=false
 			S.noGravityEnabled=false
 			S.autoGrabEnabled=false
+			S.autoDefenseEnabled=false
 			S.unwalkEnabled=false
 			S.currentWalkSpeed=CFG.currentWalkSpeed
 			S.currentGrabRadius=CFG.currentGrabRadius
@@ -1725,6 +1920,7 @@ if UI.resetConfigBtn then
 			if S.noGravityConn then S.noGravityConn:Disconnect();S.noGravityConn=nil end
 			if S.noGravityJumpRequestConn then S.noGravityJumpRequestConn:Disconnect();S.noGravityJumpRequestConn=nil end
 			if S.autoGrabConn then S.autoGrabConn:Disconnect();S.autoGrabConn=nil end
+			if S.autoDefenseConn then S.autoDefenseConn:Disconnect();S.autoDefenseConn=nil end
 			if S.unwalkConn then S.unwalkConn:Disconnect();S.unwalkConn=nil end
 			F.restoreUnWalkNow()
 			F.applyWalkSpeedNow()
@@ -1920,6 +2116,7 @@ pcall(function()
 	if S.infiniteJumpEnabled then task.spawn(function() task.wait(1);F.setInfiniteJump(true) end) end
 	if S.noGravityEnabled then task.spawn(function() task.wait(1);F.setNoGravity(true) end) end
 	if S.autoGrabEnabled then task.spawn(function() task.wait(1);F.setAutoGrab(true) end) end
+	if S.autoDefenseEnabled then task.spawn(function() task.wait(1);F.setAutoDefense(true) end) end
 	if S.unwalkEnabled then task.spawn(function() task.wait(1);F.setUnWalk(true) end) end
 	F.updateModeButtons()
 	F.refreshToggles()
@@ -1938,7 +2135,7 @@ end)
 task.spawn(function()
 	task.wait(0.5)
 	local savedMsg=HAS_FS and "設定を自動保存" or "メモリ内保存"
-	F.setStatus(("Mrox SABM v18 起動完了 [%s] (%s)"):format(M.DEVICE_TYPE,savedMsg),Color3.fromRGB(0,220,140))
+	F.setStatus(("Mrox SABM v19 起動完了 [%s] (%s)"):format(M.DEVICE_TYPE,savedMsg),Color3.fromRGB(0,220,140))
 end)
 
 print("[Mrox P2] startup complete")
