@@ -1,5 +1,5 @@
 -- ============================================================
---  Mrox SABM script Part 2 (テーブル集約 + 新Optimizer)
+--  Mrox SABM script Part 2 (テーブル集約 + 修正反映)
 -- ============================================================
 print("[Mrox P2] start")
 
@@ -72,7 +72,7 @@ local S={
 	noGravityEnabled=SAVED.noGravityEnabled or false,
 	autoGrabEnabled=SAVED.autoGrabEnabled or false,
 	optimizerEnabled=SAVED.optimizerEnabled or false,
-	optimizerLevel=0, -- 0=OFF, 1=Level1, 2=Level2
+	optimizerLevel=0,
 	unwalkEnabled=SAVED.unwalkEnabled or false,
 	autoReturnEnabled=SAVED.autoReturnEnabled or false,
 	currentMode=SAVED.currentMode or "Tween",
@@ -105,7 +105,6 @@ local S={
 	unwalkSavedAnimateDisabled={},
 	unwalkSavedAnimatorEnabled={},
 	unwalkSavedTrackConn={},
-	-- Optimizer
 	optActive={texture=false,animation=false,effects=false,motion=false,everything=false},
 	optGen={texture=0,animation=0,effects=0,motion=0,everything=0},
 	optSaved={texture={},animation={},effects={},motion={},everything={}},
@@ -235,7 +234,7 @@ end
 function F.radiusToFraction(r):number
 	return math.clamp((r-GRAB_RADIUS_MIN)/(GRAB_RADIUS_MAX-GRAB_RADIUS_MIN),0,1)
 end
-function F.fractionToRadius(f):number
+function F.fractionToRadius(f:number):number
 	return math.floor(GRAB_RADIUS_MIN+f*(GRAB_RADIUS_MAX-GRAB_RADIUS_MIN)+0.5)
 end
 function F.updateGrabRadiusUI(r)
@@ -353,7 +352,7 @@ function F.setupDrag(frame,handle,getTargetFrame)
 end
 
 -- ============================================================
--- 新 Optimizer (参考コードのロジック + 2段階)
+-- 新 Optimizer
 -- ============================================================
 local WHITE=Color3.new(1,1,1)
 
@@ -450,7 +449,6 @@ function F.optActivateFeature(f)
 	S.optActive[f]=true
 	S.optGen[f]+=1
 	local g=S.optGen[f]
-	-- globals on
 	if f=="texture" then
 		F.optSet("texture",workspace.Terrain,"Decoration",false)
 	elseif f=="animation" then
@@ -494,7 +492,6 @@ function F.optActivateFeature(f)
 			end)
 		end
 	end
-	-- scan
 	local handler
 	if f=="texture" then handler=F.optHandleTexture
 	elseif f=="animation" then handler=F.optHandleAnimation
@@ -509,12 +506,10 @@ function F.optActivateFeature(f)
 				for _,inst in root:GetDescendants() do
 					if not S.optActive[f] or S.optGen[f]~=g then return end
 					if f=="animation" then
-						-- プレイヤーキャラのAnimatorは止めない
 						if not F.optIsPlayerCharacter(inst) then
 							pcall(handler,inst)
 						end
 					elseif f=="effects" then
-						-- プレイヤーキャラのエフェクトは止めない
 						if not F.optIsPlayerCharacter(inst) then
 							pcall(handler,inst)
 						end
@@ -543,7 +538,6 @@ function F.optDeactivateFeature(f)
 		pcall(function() inst.Parent=parent end)
 	end
 	S.optParked[f]={}
-	-- globals off
 	if f=="animation" then
 		if S.optAnimConn then S.optAnimConn:Disconnect();S.optAnimConn=nil end
 		S.optAnimators={}
@@ -576,7 +570,6 @@ function F.optDeactivateFeature(f)
 end
 
 function F.applyOptimizerLevel(level)
-	-- level: 0=OFF, 1=texture only, 2=everything
 	local want={texture=false,animation=false,effects=false,motion=false,everything=false}
 	if level>=1 then want.texture=true end
 	if level>=2 then
@@ -835,7 +828,12 @@ function F.startWalkSpeedLoop()
 		local char=player.Character
 		if not char then return end
 		local humanoid=char:FindFirstChildOfClass("Humanoid")
-		if humanoid and humanoid.WalkSpeed~=S.currentWalkSpeed then humanoid.WalkSpeed=S.currentWalkSpeed end
+		if not humanoid then return end
+		-- ★ No Gravity 有効中は WalkSpeed を上書きしない
+		if S.noGravityEnabled then return end
+		if humanoid.WalkSpeed~=S.currentWalkSpeed then
+			humanoid.WalkSpeed=S.currentWalkSpeed
+		end
 	end)
 end
 
@@ -885,6 +883,7 @@ function F.doInfiniteJumpVelocity()
 		local vel=root.AssemblyLinearVelocity
 		root.AssemblyLinearVelocity=Vector3.new(vel.X,CONST.JUMP_VELOCITY,vel.Z)
 		F.disableDangerStates(humanoid)
+		-- ★ WalkSpeed は触らない
 	end)
 end
 
@@ -984,7 +983,7 @@ function F.setNoGravity(enabled)
 end
 
 -- ============================================================
--- Auto Grab
+-- Auto Grab (対象検出を緩和)
 -- ============================================================
 function F.getPromptPart(prompt):BasePart?
 	local parent=prompt.Parent
@@ -999,7 +998,16 @@ function F.getPromptPart(prompt):BasePart?
 	return parent:FindFirstChildWhichIsA("BasePart",true)
 end
 
-function F.isStealPrompt(prompt):boolean return prompt.ActionText=="Steal" end
+-- ★ ActionTextの厳密一致をやめ、Steal/Grab/盗/収集を含むプロンプトを対象に
+function F.isStealPrompt(prompt):boolean
+	local at=prompt.ActionText or ""
+	local ot=prompt.ObjectText or ""
+	local s=(at.." "..ot):lower()
+	if s:find("steal") or s:find("grab") or s:find("pick") or s:find("盗") or s:find("収集") then
+		return true
+	end
+	return false
+end
 
 function F.triggerPrompt(prompt)
 	if not prompt or not prompt.Parent then return end
@@ -1063,23 +1071,59 @@ function F.extractEarnText(plot,part,prompt):string
 	return best
 end
 
+-- ★ Plotsフォルダが無い場合のフォールバック付き
 function F.getAllStealPrompts()
 	local list={}
 	local idx=0
+	local function scanContainer(container,plotNameOverride)
+		for _,desc in ipairs(container:GetDescendants()) do
+			if desc:IsA("ProximityPrompt") and desc.Enabled and F.isStealPrompt(desc) then
+				local part=F.getPromptPart(desc)
+				if part then
+					idx+=1
+					local pos=part.Position
+					local objName=desc.ObjectText~="" and desc.ObjectText or part.Name
+					local plotName=plotNameOverride or part.Name
+					local uid=plotName.."_"..part.Name.."_"..idx
+					local earn=""
+					pcall(function()
+						local plot=part:FindFirstAncestorOfClass("Model")
+						if plot then earn=F.extractEarnText(plot,part,desc) end
+					end)
+					table.insert(list,{prompt=desc,pos=pos,name=objName,uid=uid,plotName=plotName,earn=earn})
+				end
+			end
+		end
+	end
 	local plotsFolder=workspace:FindFirstChild("Plots")
-	if not plotsFolder then return list end
-	for _,plot in ipairs(plotsFolder:GetChildren()) do
-		if plot:IsA("Model") and not F.isOwnPlot(plot) then
-			for _,desc in ipairs(plot:GetDescendants()) do
-				if desc:IsA("ProximityPrompt") and desc.Enabled and F.isStealPrompt(desc) then
-					local part=F.getPromptPart(desc)
-					if part then
-						idx+=1
-						local pos=part.Position
-						local objName=desc.ObjectText~="" and desc.ObjectText or part.Name
-						local uid=plot.Name.."_"..part.Name.."_"..idx
-						local earn=F.extractEarnText(plot,part,desc)
-						table.insert(list,{prompt=desc,pos=pos,name=objName,uid=uid,plotName=plot.Name,earn=earn})
+	if plotsFolder then
+		for _,plot in ipairs(plotsFolder:GetChildren()) do
+			if plot:IsA("Model") and not F.isOwnPlot(plot) then
+				scanContainer(plot,plot.Name)
+			end
+		end
+	else
+		for _,desc in ipairs(workspace:GetDescendants()) do
+			if desc:IsA("ProximityPrompt") and desc.Enabled and F.isStealPrompt(desc) then
+				local part=F.getPromptPart(desc)
+				if part then
+					local char=player.Character
+					if not (char and part:IsDescendantOf(char)) then
+						local isOwn=false
+						local plot=part:FindFirstAncestorOfClass("Model")
+						if plot and F.isOwnPlot(plot) then isOwn=true end
+						if not isOwn then
+							idx+=1
+							local pos=part.Position
+							local objName=desc.ObjectText~="" and desc.ObjectText or part.Name
+							local plotName=plot and plot.Name or part.Name
+							local uid=plotName.."_"..part.Name.."_"..idx
+							local earn=""
+							pcall(function()
+								if plot then earn=F.extractEarnText(plot,part,desc) end
+							end)
+							table.insert(list,{prompt=desc,pos=pos,name=objName,uid=uid,plotName=plotName,earn=earn})
+						end
 					end
 				end
 			end
@@ -1886,7 +1930,6 @@ pcall(function()
 	F.applyWalkSpeedNow()
 end)
 
--- 初回リスポーン(1回だけ)
 task.spawn(function()
 	task.wait(0.5)
 	F.initialRespawnOnce()
@@ -1895,7 +1938,7 @@ end)
 task.spawn(function()
 	task.wait(0.5)
 	local savedMsg=HAS_FS and "設定を自動保存" or "メモリ内保存"
-	F.setStatus(("Mrox SABM v17 起動完了 [%s] (%s)"):format(M.DEVICE_TYPE,savedMsg),Color3.fromRGB(0,220,140))
+	F.setStatus(("Mrox SABM v18 起動完了 [%s] (%s)"):format(M.DEVICE_TYPE,savedMsg),Color3.fromRGB(0,220,140))
 end)
 
 print("[Mrox P2] startup complete")
