@@ -1289,7 +1289,7 @@ function F.refreshTargetList()
 end
 
 -- ============================================================
--- Auto Defense
+-- Auto Defense（盗み監視 → TP → 殴る）
 -- ============================================================
 function F.isGrabbingBrainrot():boolean
 	local char=player.Character
@@ -1318,13 +1318,51 @@ function F.getOwnPlotStealPrompts()
 				if desc:IsA("ProximityPrompt") and desc.Enabled and F.isStealPrompt(desc) then
 					local part=F.getPromptPart(desc)
 					if part then
-						table.insert(list,{prompt=desc,part=part,pos=part.Position})
+						table.insert(list,{prompt=desc,part=part,pos=part.Position,plot=plot})
 					end
 				end
 			end
 		end
 	end
 	return list
+end
+
+function F.isThiefActing(plr,promptPart):boolean
+	local char=plr.Character
+	if not char then return false end
+	local humanoid=char:FindFirstChildOfClass("Humanoid")
+	local root=char:FindFirstChild("HumanoidRootPart")
+	if not humanoid or not root then return false end
+
+	-- 1) ツールを所持している（ブレインロットを掴んでいる）
+	for _,child in ipairs(char:GetChildren()) do
+		if child:IsA("Tool") then
+			return true
+		end
+	end
+
+	-- 2) PlatformStanding（盗み中のポーズ）
+	local state=humanoid:GetState()
+	if state==Enum.HumanoidStateType.PlatformStanding then
+		return true
+	end
+
+	-- 3) プロンプトの近くにいて、プロンプトが無効化されていない（=まだ盗める状態）
+	local d=(root.Position-promptPart.Position).Magnitude
+	if d<=8 then
+		if not promptPart.Parent then return true end
+		local prompt=promptPart:FindFirstChildWhichIsA("ProximityPrompt")
+		if prompt and not prompt.Enabled then
+			return true
+		end
+	end
+
+	-- 4) 近くにいて、かつ相手が自分のプロットのブレインロットに触れている
+	if d<=6 then
+		return true
+	end
+
+	return false
 end
 
 function F.findThiefNearPrompt(promptPart,radius:number)
@@ -1338,8 +1376,10 @@ function F.findThiefNearPrompt(promptPart,radius:number)
 				if root then
 					local d=(root.Position-promptPart.Position).Magnitude
 					if d<bestDist then
-						bestDist=d
-						bestPlayer=plr
+						if F.isThiefActing(plr,promptPart) then
+							bestDist=d
+							bestPlayer=plr
+						end
 					end
 				end
 			end
@@ -1415,8 +1455,11 @@ function F.doAutoDefense()
 	if F.isGrabbingBrainrot() then return end
 	local now=os.clock()
 	if now-S.autoDefenseLastAttack<CONST.AUTO_DEFENSE_INTERVAL then return end
+
 	local prompts=F.getOwnPlotStealPrompts()
 	if #prompts==0 then return end
+
+	-- 盗み動作中の敵を探す
 	local thief=nil
 	local thiefPromptPart=nil
 	for _,item in ipairs(prompts) do
@@ -1427,6 +1470,7 @@ function F.doAutoDefense()
 			break
 		end
 	end
+
 	if not thief then return end
 	local thiefChar=thief.Character
 	if not thiefChar then return end
@@ -1436,16 +1480,27 @@ function F.doAutoDefense()
 	if not myChar then return end
 	local myRoot=myChar:FindFirstChild("HumanoidRootPart")
 	if not myRoot then return end
+
 	S.autoDefenseLastAttack=now
-	F.doInstantTeleport(myChar,myRoot,thiefRoot.Position)
+	S.isTeleporting=true
+
+	-- 敵の位置へTP
+	local tpPos=thiefRoot.Position
+	F.doInstantTeleport(myChar,myRoot,tpPos)
+
+	-- TP直後にバットを装備して殴る
 	F.activateBat()
+
+	-- 連続攻撃
 	task.spawn(function()
-		for _=1,CONST.AUTO_DEFENSE_ATTACK_COUNT-1 do
+		for i=1,CONST.AUTO_DEFENSE_ATTACK_COUNT-1 do
 			task.wait(CONST.AUTO_DEFENSE_ATTACK_DELAY)
-			if not S.autoDefenseEnabled then return end
+			if not S.autoDefenseEnabled then break end
 			F.activateBat()
 		end
+		S.isTeleporting=false
 	end)
+
 	F.setStatus(("Auto Defense: %s を攻撃"):format(thief.Name),Color3.fromRGB(255,100,100))
 end
 
@@ -1459,7 +1514,7 @@ function F.setAutoDefense(enabled)
 			if not S.autoDefenseEnabled then return end
 			pcall(F.doAutoDefense)
 		end)
-		F.setStatus("Auto Defense ON",Color3.fromRGB(255,100,100))
+		F.setStatus("Auto Defense ON (盗み監視中)",Color3.fromRGB(255,100,100))
 	else
 		F.setStatus("Auto Defense OFF",Color3.fromRGB(180,180,190))
 	end
@@ -1593,7 +1648,6 @@ function F.doTweenTeleport(char,root,targetPos,speed,onComplete)
 			root.CFrame=CFrame.new(targetPos,targetPos+lookDir)
 			root.AssemblyLinearVelocity=Vector3.zero
 			root.AssemblyAngularVelocity=Vector3.zero
-			-- ★ 先にisTeleportingをfalseにする
 			S.isTeleporting=false
 			S.lastTeleportTime=os.clock()
 			F.gradualSnapToGround(char,root,targetPos.Y)
@@ -1613,7 +1667,6 @@ function F.instantSteal()
 	local humanoid=char:FindFirstChildOfClass("Humanoid")
 	local root=char:FindFirstChild("HumanoidRootPart")
 	if not humanoid or humanoid.Health<=0 or not root then F.setStatus("移動できません",Color3.fromRGB(255,100,100));return end
-	-- ★ セーフティ: 前回から一定時間経過していればisTeleportingを強制リセット
 	if S.isTeleporting and (os.clock()-S.lastTeleportTime)>CONST.TELEPORT_STUCK_TIMEOUT then
 		F.cancelActive()
 	end
@@ -2063,20 +2116,6 @@ if UI.grabRadiusSlider then
 	end)
 end
 
-print("[Mrox P2] sliders done")
-
--- ============================================================
--- Grab Window 自動更新
--- ============================================================
-task.spawn(function()
-	while true do
-		task.wait(1)
-		if UI.grabWindow and UI.grabWindow.Visible then
-			pcall(F.refreshTargetList)
-		end
-	end
-end)
-
 -- ============================================================
 -- キャラクター出現時
 -- ============================================================
@@ -2084,9 +2123,6 @@ pcall(function()
 	player.CharacterAdded:Connect(function(char)
 		F.cancelActive()
 		S.lastTeleportTime=0
-		if not S.respawnTPLocked then
-			F.saveRespawnTPPosition(char)
-		end
 		if S.noGravityEnabled then
 			task.wait(0.2)
 			local humanoid=char:FindFirstChildOfClass("Humanoid")
@@ -2097,14 +2133,13 @@ pcall(function()
 			end
 		end
 		if S.unwalkEnabled then
-			task.wait(0.2)
+			task.wait(0.1)
 			F.applyUnWalkNow()
 		end
+		F.saveRespawnTPPosition(char)
 	end)
 	if player.Character then
-		if not S.respawnTPLocked then
-			F.saveRespawnTPPosition(player.Character)
-		end
+		F.saveRespawnTPPosition(player.Character)
 	end
 end)
 
@@ -2112,12 +2147,27 @@ end)
 -- 起動時復元
 -- ============================================================
 pcall(function()
-	if S.noclipEnabled then task.spawn(function() task.wait(1);F.setNoclip(true) end) end
-	if S.infiniteJumpEnabled then task.spawn(function() task.wait(1);F.setInfiniteJump(true) end) end
-	if S.noGravityEnabled then task.spawn(function() task.wait(1);F.setNoGravity(true) end) end
-	if S.autoGrabEnabled then task.spawn(function() task.wait(1);F.setAutoGrab(true) end) end
-	if S.autoDefenseEnabled then task.spawn(function() task.wait(1);F.setAutoDefense(true) end) end
-	if S.unwalkEnabled then task.spawn(function() task.wait(1);F.setUnWalk(true) end) end
+	if S.noclipEnabled then
+		task.spawn(function() task.wait(1);F.setNoclip(true) end)
+	end
+	if S.infiniteJumpEnabled then
+		task.spawn(function() task.wait(1);F.setInfiniteJump(true) end)
+	end
+	if S.noGravityEnabled then
+		task.spawn(function() task.wait(1);F.setNoGravity(true) end)
+	end
+	if S.autoGrabEnabled then
+		task.spawn(function() task.wait(1);F.setAutoGrab(true) end)
+	end
+	if S.autoDefenseEnabled then
+		task.spawn(function() task.wait(1);F.setAutoDefense(true) end)
+	end
+	if S.unwalkEnabled then
+		task.spawn(function() task.wait(1);F.setUnWalk(true) end)
+	end
+	if S.optimizerEnabled and S.optimizerLevel>0 then
+		task.spawn(function() task.wait(1);F.setOptimizerLevel(S.optimizerLevel) end)
+	end
 	F.updateModeButtons()
 	F.refreshToggles()
 	F.updateTweenSliderUI(S.currentSpeed)
@@ -2127,15 +2177,23 @@ pcall(function()
 	F.applyWalkSpeedNow()
 end)
 
+-- ============================================================
+-- 初回リスポーン（リスポーン位置保存のため）
+-- ============================================================
 task.spawn(function()
-	task.wait(0.5)
-	F.initialRespawnOnce()
+	task.wait(1)
+	if not S.didInitialRespawn then
+		F.initialRespawnOnce()
+	end
 end)
 
+-- ============================================================
+-- 起動メッセージ
+-- ============================================================
 task.spawn(function()
 	task.wait(0.5)
 	local savedMsg=HAS_FS and "設定を自動保存" or "メモリ内保存"
-	F.setStatus(("Mrox SABM v19 起動完了 [%s] (%s)"):format(M.DEVICE_TYPE,savedMsg),Color3.fromRGB(0,220,140))
+	F.setStatus(("Mrox SABM 起動完了 [%s] (%s)"):format(M.DEVICE_TYPE,savedMsg),Color3.fromRGB(0,220,140))
 end)
 
-print("[Mrox P2] startup complete")
+print("[Mrox P2] all done")
