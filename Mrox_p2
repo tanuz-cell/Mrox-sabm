@@ -1289,22 +1289,40 @@ function F.refreshTargetList()
 end
 
 -- ============================================================
--- Auto Defense（盗み監視 → TP → 殴る）
+-- Auto Defense（盗み監視 → TP → 殴る → 元位置へ戻る）
 -- ============================================================
 function F.isGrabbingBrainrot():boolean
 	local char=player.Character
 	if not char then return false end
 	local humanoid=char:FindFirstChildOfClass("Humanoid")
 	if not humanoid then return false end
+
+	-- 1) キャラ直下にToolがある（装備中）
 	for _,child in ipairs(char:GetChildren()) do
 		if child:IsA("Tool") then
 			return true
 		end
 	end
+
+	-- 2) Backpack にブレインロット系ツールがある（未装備だが所持中）
+	local backpack=player:FindFirstChildOfClass("Backpack")
+	if backpack then
+		for _,tool in ipairs(backpack:GetChildren()) do
+			if tool:IsA("Tool") then
+				local n=tool.Name:lower()
+				if n:find("brain") or n:find("rot") or n:find("pet") or n:find("animal") then
+					return true
+				end
+			end
+		end
+	end
+
+	-- 3) PlatformStanding（盗み中のポーズ）
 	local state=humanoid:GetState()
 	if state==Enum.HumanoidStateType.PlatformStanding then
 		return true
 	end
+
 	return false
 end
 
@@ -1315,7 +1333,7 @@ function F.getOwnPlotStealPrompts()
 	for _,plot in ipairs(plotsFolder:GetChildren()) do
 		if plot:IsA("Model") and F.isOwnPlot(plot) then
 			for _,desc in ipairs(plot:GetDescendants()) do
-				if desc:IsA("ProximityPrompt") and desc.Enabled and F.isStealPrompt(desc) then
+				if desc:IsA("ProximityPrompt") and F.isStealPrompt(desc) then
 					local part=F.getPromptPart(desc)
 					if part then
 						table.insert(list,{prompt=desc,part=part,pos=part.Position,plot=plot})
@@ -1333,6 +1351,7 @@ function F.isThiefActing(plr,promptPart):boolean
 	local humanoid=char:FindFirstChildOfClass("Humanoid")
 	local root=char:FindFirstChild("HumanoidRootPart")
 	if not humanoid or not root then return false end
+	if humanoid.Health<=0 then return false end
 
 	-- 1) ツールを所持している（ブレインロットを掴んでいる）
 	for _,child in ipairs(char:GetChildren()) do
@@ -1347,18 +1366,9 @@ function F.isThiefActing(plr,promptPart):boolean
 		return true
 	end
 
-	-- 3) プロンプトの近くにいて、プロンプトが無効化されていない（=まだ盗める状態）
+	-- 3) プロンプトの近くにいる（距離で判定）
 	local d=(root.Position-promptPart.Position).Magnitude
-	if d<=8 then
-		if not promptPart.Parent then return true end
-		local prompt=promptPart:FindFirstChildWhichIsA("ProximityPrompt")
-		if prompt and not prompt.Enabled then
-			return true
-		end
-	end
-
-	-- 4) 近くにいて、かつ相手が自分のプロットのブレインロットに触れている
-	if d<=6 then
+	if d<=10 then
 		return true
 	end
 
@@ -1459,7 +1469,6 @@ function F.doAutoDefense()
 	local prompts=F.getOwnPlotStealPrompts()
 	if #prompts==0 then return end
 
-	-- 盗み動作中の敵を探す
 	local thief=nil
 	local thiefPromptPart=nil
 	for _,item in ipairs(prompts) do
@@ -1484,6 +1493,9 @@ function F.doAutoDefense()
 	S.autoDefenseLastAttack=now
 	S.isTeleporting=true
 
+	-- 元の位置を記録
+	local originPos=myRoot.Position
+
 	-- 敵の位置へTP
 	local tpPos=thiefRoot.Position
 	F.doInstantTeleport(myChar,myRoot,tpPos)
@@ -1491,12 +1503,27 @@ function F.doAutoDefense()
 	-- TP直後にバットを装備して殴る
 	F.activateBat()
 
-	-- 連続攻撃
+	-- 連続攻撃してから元の位置へ戻る
 	task.spawn(function()
 		for i=1,CONST.AUTO_DEFENSE_ATTACK_COUNT-1 do
 			task.wait(CONST.AUTO_DEFENSE_ATTACK_DELAY)
 			if not S.autoDefenseEnabled then break end
+			-- 敵が動いていたら追従TP
+			local c=thief.Character
+			local r=c and c:FindFirstChild("HumanoidRootPart")
+			local mc=player.Character
+			local mr=mc and mc:FindFirstChild("HumanoidRootPart")
+			if r and mr then
+				F.doInstantTeleport(mc,mr,r.Position)
+			end
 			F.activateBat()
+		end
+		-- 元の位置へ戻る
+		task.wait(0.05)
+		local mc=player.Character
+		local mr=mc and mc:FindFirstChild("HumanoidRootPart")
+		if mc and mr and originPos then
+			F.doInstantTeleport(mc,mr,originPos)
 		end
 		S.isTeleporting=false
 	end)
