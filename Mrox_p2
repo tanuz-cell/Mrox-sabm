@@ -1,5 +1,5 @@
 -- ============================================================
---  Mrox SABM script Part 2 (AutoDefense強化 + InstantSteal修正)
+--  Mrox SABM script Part 2 (Invisible追加 + AutoDefense削除)
 -- ============================================================
 print("[Mrox P2] start")
 
@@ -33,8 +33,8 @@ local UI={
 	noclipBtn=M.noclipBtn,
 	infiniteJumpBtn=M.infiniteJumpBtn,
 	noGravityBtn=M.noGravityBtn,
+	invisibleBtn=M.invisibleBtn,
 	autoGrabBtn=M.autoGrabBtn,
-	autoDefenseBtn=M.autoDefenseBtn,
 	optimizerBtn=M.optimizerBtn,
 	unwalkBtn=M.unwalkBtn,
 	openGrabWindowBtn=M.openGrabWindowBtn,
@@ -71,8 +71,8 @@ local S={
 	noclipEnabled=SAVED.noclipEnabled or false,
 	infiniteJumpEnabled=SAVED.infiniteJumpEnabled or false,
 	noGravityEnabled=SAVED.noGravityEnabled or false,
+	invisibleEnabled=SAVED.invisibleEnabled or false,
 	autoGrabEnabled=SAVED.autoGrabEnabled or false,
-	autoDefenseEnabled=SAVED.autoDefenseEnabled or false,
 	optimizerEnabled=SAVED.optimizerEnabled or false,
 	optimizerLevel=0,
 	unwalkEnabled=SAVED.unwalkEnabled or false,
@@ -117,13 +117,14 @@ local S={
 	optLightingConn=nil,
 	optTerrainColors=nil,
 	optSavedQuality=nil,
-	autoDefenseConn=nil,
-	autoDefenseLastAttack=0,
-	autoDefenseActive=false,
-	autoDefenseTargets={},
-	-- ★ 新規: 攻撃履歴
-	autoDefenseLastAttacked={},   -- { [Player] = os.clock() }
-	autoDefenseAttackCount={},    -- { [Player] = number }
+	-- ★ Invisible 用
+	invisibleConn=nil,
+	invisibleHeartbeatConn=nil,
+	invisibleSavedCFrames=nil,
+	invisibleUndergroundOffset=100,
+	invisibleSavedHumanoidHealth=nil,
+	invisibleSavedHumanoidMaxHealth=nil,
+	invisibleOriginalPositions={},
 }
 
 local CONST={
@@ -144,18 +145,9 @@ local CONST={
 	AUTO_RETURN_DELAY=SAVED.AUTO_RETURN_DELAY or 0.1,
 	NO_GRAVITY_JUMP_VELOCITY=50,
 	MIN_DRAG_THRESHOLD=6,
-	AUTO_DEFENSE_INTERVAL=0.2,
-	AUTO_DEFENSE_RADIUS=12,
-	AUTO_DEFENSE_ATTACK_COUNT=3,
-	AUTO_DEFENSE_ATTACK_DELAY=0.15,
 	TELEPORT_STUCK_TIMEOUT=2.0,
-	AUTO_DEFENSE_BASE_RADIUS=30,
-	AUTO_DEFENSE_MAX_ATTACK_TIME=8.0,
-	AUTO_DEFENSE_ATTACK_INTERVAL=0.12,
-	-- ★ 新規: 再攻撃のクールダウン(同じ相手でも近くにいれば再度殴れる)
-	AUTO_DEFENSE_REATTACK_COOLDOWN=0.3,
-	-- ★ 新規: 敵の検知半径(近くにいれば攻撃)
-	AUTO_DEFENSE_ENEMY_NEAR_RADIUS=15,
+	-- ★ Invisible
+	INVISIBLE_UNDERGROUND_OFFSET=100,
 }
 
 local F={}
@@ -200,8 +192,8 @@ function F.persistConfig()
 	SAVED.noclipEnabled=S.noclipEnabled
 	SAVED.infiniteJumpEnabled=S.infiniteJumpEnabled
 	SAVED.noGravityEnabled=S.noGravityEnabled
+	SAVED.invisibleEnabled=S.invisibleEnabled
 	SAVED.autoGrabEnabled=S.autoGrabEnabled
-	SAVED.autoDefenseEnabled=S.autoDefenseEnabled
 	SAVED.optimizerEnabled=S.optimizerEnabled
 	SAVED.unwalkEnabled=S.unwalkEnabled
 	SAVED.currentWalkSpeed=S.currentWalkSpeed
@@ -312,8 +304,8 @@ function F.refreshToggles()
 	F.updateToggle(UI.noclipBtn,"Noclip",S.noclipEnabled)
 	F.updateToggle(UI.infiniteJumpBtn,"Inf Jump",S.infiniteJumpEnabled)
 	F.updateToggle(UI.noGravityBtn,"No Gravity",S.noGravityEnabled)
+	F.updateToggle(UI.invisibleBtn,"Invisible",S.invisibleEnabled)
 	F.updateToggle(UI.autoGrabBtn,"Auto Grab",S.autoGrabEnabled)
-	F.updateToggle(UI.autoDefenseBtn,"Auto Defense",S.autoDefenseEnabled)
 	F.updateToggle(UI.unwalkBtn,"UnWalk",S.unwalkEnabled)
 	F.updateToggle(UI.autoReturnBtn,"Auto Return",S.autoReturnEnabled)
 	F.updateOptimizerButton()
@@ -853,6 +845,7 @@ function F.startWalkSpeedLoop()
 		local humanoid=char:FindFirstChildOfClass("Humanoid")
 		if not humanoid then return end
 		if S.noGravityEnabled then return end
+		if S.invisibleEnabled then return end
 		if humanoid.WalkSpeed~=S.currentWalkSpeed then
 			humanoid.WalkSpeed=S.currentWalkSpeed
 		end
@@ -1000,6 +993,132 @@ function F.setNoGravity(enabled)
 		S.noGravitySavedJumpHeight=nil
 		S.noGravityHoldY=nil
 		F.setStatus("No Gravity OFF",Color3.fromRGB(180,180,190))
+	end
+end
+
+-- ============================================================
+-- ★ Invisible(地下に潜って他プレイヤーから見えなくする)
+--   クライアント側では普通に見える
+-- ============================================================
+function F.getUndergroundTargetPosition(root)
+	if not root then return nil end
+	local basePos=root.Position
+	-- 元の位置を基準にする(既に地下なら二重に下げない)
+	if S.invisibleSavedCFrames then
+		basePos=S.invisibleSavedCFrames.Position
+	end
+	return Vector3.new(basePos.X,basePos.Y-CONST.INVISIBLE_UNDERGROUND_OFFSET,basePos.Z)
+end
+
+function F.applyInvisibleNow()
+	local char=player.Character
+	if not char then return end
+	local root=char:FindFirstChild("HumanoidRootPart")
+	if not root then return end
+
+	-- 元の位置を保存(初回のみ)
+	if not S.invisibleSavedCFrames then
+		S.invisibleSavedCFrames=root.CFrame
+	end
+
+	-- 地下に移動
+	local undergroundPos=F.getUndergroundTargetPosition(root)
+	if not undergroundPos then return end
+	local lookDir=root.CFrame.LookVector
+	root.CFrame=CFrame.new(undergroundPos,undergroundPos+lookDir)
+	root.AssemblyLinearVelocity=Vector3.zero
+	root.AssemblyAngularVelocity=Vector3.zero
+
+	-- ダメージ無効化
+	local humanoid=char:FindFirstChildOfClass("Humanoid")
+	if humanoid then
+		if S.invisibleSavedHumanoidMaxHealth==nil then
+			S.invisibleSavedHumanoidMaxHealth=humanoid.MaxHealth
+			S.invisibleSavedHumanoidHealth=humanoid.Health
+		end
+		humanoid.MaxHealth=1e9
+		humanoid.Health=humanoid.MaxHealth
+		F.disableDangerStates(humanoid)
+	end
+end
+
+function F.restoreInvisibleNow()
+	local char=player.Character
+	if not char then return end
+	local root=char:FindFirstChild("HumanoidRootPart")
+	if not root then return end
+
+	-- 元の位置に戻す
+	if S.invisibleSavedCFrames then
+		root.CFrame=S.invisibleSavedCFrames
+		root.AssemblyLinearVelocity=Vector3.zero
+		root.AssemblyAngularVelocity=Vector3.zero
+		S.invisibleSavedCFrames=nil
+	end
+
+	-- Humanoid 復元
+	local humanoid=char:FindFirstChildOfClass("Humanoid")
+	if humanoid then
+		if S.invisibleSavedHumanoidMaxHealth then
+			humanoid.MaxHealth=S.invisibleSavedHumanoidMaxHealth
+			if S.invisibleSavedHumanoidHealth then
+				humanoid.Health=math.min(S.invisibleSavedHumanoidHealth,humanoid.MaxHealth)
+			else
+				if humanoid.Health>humanoid.MaxHealth then humanoid.Health=humanoid.MaxHealth end
+			end
+		end
+		F.restoreStates(humanoid)
+	end
+	S.invisibleSavedHumanoidMaxHealth=nil
+	S.invisibleSavedHumanoidHealth=nil
+end
+
+function F.setInvisible(enabled)
+	S.invisibleEnabled=enabled
+	F.refreshToggles()
+	F.persistConfig()
+
+	if S.invisibleConn then S.invisibleConn:Disconnect();S.invisibleConn=nil end
+	if S.invisibleHeartbeatConn then S.invisibleHeartbeatConn:Disconnect();S.invisibleHeartbeatConn=nil end
+
+	if enabled then
+		-- 即座に地下へ
+		F.applyInvisibleNow()
+
+		-- 毎フレーム地下に固定(落下・サーバー補正対策)
+		S.invisibleHeartbeatConn=RunService.Heartbeat:Connect(function()
+			if not S.invisibleEnabled then return end
+			local char=player.Character
+			if not char then return end
+			local root=char:FindFirstChild("HumanoidRootPart")
+			if not root then return end
+
+			-- 地下の位置を維持
+			local undergroundPos=F.getUndergroundTargetPosition(root)
+			if undergroundPos then
+				local lookDir=root.CFrame.LookVector
+				root.CFrame=CFrame.new(undergroundPos,undergroundPos+lookDir)
+				root.AssemblyLinearVelocity=Vector3.zero
+				root.AssemblyAngularVelocity=Vector3.zero
+			end
+
+			-- ダメージ無効化
+			local humanoid=char:FindFirstChildOfClass("Humanoid")
+			if humanoid then
+				if humanoid.MaxHealth<1e8 then
+					humanoid.MaxHealth=1e9
+				end
+				if humanoid.Health<humanoid.MaxHealth then
+					humanoid.Health=humanoid.MaxHealth
+				end
+				F.disableDangerStates(humanoid)
+			end
+		end)
+
+		F.setStatus("Invisible ON (地下に潜行中)",Color3.fromRGB(0,220,255))
+	else
+		F.restoreInvisibleNow()
+		F.setStatus("Invisible OFF",Color3.fromRGB(180,180,190))
 	end
 end
 
@@ -1297,430 +1416,6 @@ function F.refreshTargetList()
 			F.persistConfig()
 			F.setStatus(("Target選択: %s"):format(item.name),Color3.fromRGB(100,220,120))
 		end)
-	end
-end
-
--- ============================================================
--- ★ Auto Defense（強化版: 近くにいれば同じ相手でも何度でも殴る）
--- ============================================================
-function F.isGrabbingBrainrot():boolean
-	local char=player.Character
-	if not char then return false end
-	local humanoid=char:FindFirstChildOfClass("Humanoid")
-	if not humanoid then return false end
-	for _,child in ipairs(char:GetChildren()) do
-		if child:IsA("Tool") then
-			return true
-		end
-	end
-	local backpack=player:FindFirstChildOfClass("Backpack")
-	if backpack then
-		for _,tool in ipairs(backpack:GetChildren()) do
-			if tool:IsA("Tool") then
-				local n=tool.Name:lower()
-				if n:find("brain") or n:find("rot") or n:find("pet") or n:find("animal") then
-					return true
-				end
-			end
-		end
-	end
-	local state=humanoid:GetState()
-	if state==Enum.HumanoidStateType.PlatformStanding then
-		return true
-	end
-	return false
-end
-
-function F.getOwnPlotStealPrompts()
-	local list={}
-	local plotsFolder=workspace:FindFirstChild("Plots")
-	if not plotsFolder then return list end
-	for _,plot in ipairs(plotsFolder:GetChildren()) do
-		if plot:IsA("Model") and F.isOwnPlot(plot) then
-			for _,desc in ipairs(plot:GetDescendants()) do
-				if desc:IsA("ProximityPrompt") and F.isStealPrompt(desc) then
-					local part=F.getPromptPart(desc)
-					if part then
-						table.insert(list,{prompt=desc,part=part,pos=part.Position,plot=plot})
-					end
-				end
-			end
-		end
-	end
-	return list
-end
-
-function F.isThiefActing(plr,promptPart):boolean
-	local char=plr.Character
-	if not char then return false end
-	local humanoid=char:FindFirstChildOfClass("Humanoid")
-	local root=char:FindFirstChild("HumanoidRootPart")
-	if not humanoid or not root then return false end
-	if humanoid.Health<=0 then return false end
-	for _,child in ipairs(char:GetChildren()) do
-		if child:IsA("Tool") then
-			return true
-		end
-	end
-	local state=humanoid:GetState()
-	if state==Enum.HumanoidStateType.PlatformStanding then
-		return true
-	end
-	local d=(root.Position-promptPart.Position).Magnitude
-	if d<=10 then
-		return true
-	end
-	return false
-end
-
-function F.findThiefNearPrompt(promptPart,radius:number)
-	local bestPlayer=nil
-	local bestDist=radius
-	for _,plr in ipairs(Players:GetPlayers()) do
-		if plr~=player then
-			local char=plr.Character
-			if char then
-				local root=char:FindFirstChild("HumanoidRootPart")
-				if root then
-					local d=(root.Position-promptPart.Position).Magnitude
-					if d<bestDist then
-						if F.isThiefActing(plr,promptPart) then
-							bestDist=d
-							bestPlayer=plr
-						end
-					end
-				end
-			end
-		end
-	end
-	return bestPlayer,bestDist
-end
-
-function F.equipBat()
-	local char=player.Character
-	if not char then return nil end
-	local backpack=player:FindFirstChildOfClass("Backpack")
-	local bat=nil
-	if backpack then
-		for _,tool in ipairs(backpack:GetChildren()) do
-			if tool:IsA("Tool") and (tool.Name:lower():find("bat") or tool.Name:lower():find("sword") or tool.Name:lower():find("stick") or tool.Name:lower():find("club")) then
-				bat=tool
-				break
-			end
-		end
-	end
-	if not bat then
-		for _,tool in ipairs(char:GetChildren()) do
-			if tool:IsA("Tool") and (tool.Name:lower():find("bat") or tool.Name:lower():find("sword") or tool.Name:lower():find("stick") or tool.Name:lower():find("club")) then
-				bat=tool
-				break
-			end
-		end
-	end
-	if not bat then
-		if backpack then
-			for _,tool in ipairs(backpack:GetChildren()) do
-				if tool:IsA("Tool") then bat=tool;break end
-			end
-		end
-		if not bat then
-			for _,tool in ipairs(char:GetChildren()) do
-				if tool:IsA("Tool") then bat=tool;break end
-			end
-		end
-	end
-	if bat then
-		pcall(function()
-			local humanoid=char:FindFirstChildOfClass("Humanoid")
-			if humanoid then
-				humanoid:EquipTool(bat)
-			end
-		end)
-	end
-	return bat
-end
-
-function F.activateBat()
-	local char=player.Character
-	if not char then return end
-	local tool=nil
-	for _,child in ipairs(char:GetChildren()) do
-		if child:IsA("Tool") then tool=child;break end
-	end
-	if not tool then
-		tool=F.equipBat()
-	end
-	if tool then
-		pcall(function()
-			tool:Activate()
-		end)
-	end
-end
-
-function F.getEnemiesInOwnPlot():{Player}
-	local list={}
-	local plotsFolder=workspace:FindFirstChild("Plots")
-	if not plotsFolder then return list end
-	local ownPlots={}
-	for _,plot in ipairs(plotsFolder:GetChildren()) do
-		if plot:IsA("Model") and F.isOwnPlot(plot) then
-			table.insert(ownPlots,plot)
-		end
-	end
-	for _,plr in ipairs(Players:GetPlayers()) do
-		if plr~=player then
-			local char=plr.Character
-			if char then
-				local root=char:FindFirstChild("HumanoidRootPart")
-				local humanoid=char:FindFirstChildOfClass("Humanoid")
-				if root and humanoid and humanoid.Health>0 then
-					for _,plot in ipairs(ownPlots) do
-						local ok=pcall(function()
-							return root:IsDescendantOf(plot)
-						end)
-						if ok then
-							table.insert(list,plr)
-							break
-						end
-					end
-				end
-			end
-		end
-	end
-	return list
-end
-
--- ★ Ragdoll判定(緩和版: 完全に倒れていなくても、少しでも変なら攻撃対象)
-function F.isRagdolled(plr):boolean
-	local char=plr.Character
-	if not char then return false end
-	local humanoid=char:FindFirstChildOfClass("Humanoid")
-	if not humanoid then return false end
-	if humanoid.Health<=0 then return true end
-	local state=humanoid:GetState()
-	if state==Enum.HumanoidStateType.Ragdoll or state==Enum.HumanoidStateType.FallingDown or state==Enum.HumanoidStateType.Dead then
-		return true
-	end
-	local root=char:FindFirstChild("HumanoidRootPart")
-	if root then
-		local up=root.CFrame.UpVector
-		if up.Y<0.7 then
-			return true
-		end
-	end
-	return false
-end
-
-function F.isBeingStolen():boolean
-	local plotsFolder=workspace:FindFirstChild("Plots")
-	if not plotsFolder then return false end
-	for _,plot in ipairs(plotsFolder:GetChildren()) do
-		if plot:IsA("Model") and F.isOwnPlot(plot) then
-			for _,desc in ipairs(plot:GetDescendants()) do
-				if desc:IsA("TextLabel") or desc:IsA("BillboardGui") then
-					local ok,txt=pcall(function() return desc.Text end)
-					if ok and txt then
-						local s=txt:lower()
-						if s:find("steal") or s:find("盗") or s:find("とられ") or s:find("stolen") or s:find("being stolen") then
-							return true
-						end
-					end
-				end
-			end
-		end
-	end
-	return false
-end
-
--- ★ 自分から近い敵を取得(距離順)
-function F.getEnemiesNearMe(radius:number)
-	local list={}
-	local myChar=player.Character
-	if not myChar then return list end
-	local myRoot=myChar:FindFirstChild("HumanoidRootPart")
-	if not myRoot then return list end
-	local myPos=myRoot.Position
-
-	for _,plr in ipairs(Players:GetPlayers()) do
-		if plr~=player then
-			local char=plr.Character
-			if char then
-				local root=char:FindFirstChild("HumanoidRootPart")
-				local humanoid=char:FindFirstChildOfClass("Humanoid")
-				if root and humanoid and humanoid.Health>0 then
-					local d=(root.Position-myPos).Magnitude
-					if d<=radius then
-						table.insert(list,{player=plr,dist=d,root=root,humanoid=humanoid})
-					end
-				end
-			end
-		end
-	end
-
-	table.sort(list,function(a,b) return a.dist<b.dist end)
-	return list
-end
-
-function F.doAutoDefense()
-	if not S.autoDefenseEnabled then return end
-	if S.isTeleporting then return end
-	if F.isGrabbingBrainrot() then return end
-	local now=os.clock()
-	if now-S.autoDefenseLastAttack<CONST.AUTO_DEFENSE_INTERVAL then return end
-
-	-- ① 「盗まれています」表示を検知
-	local detected=false
-	if F.isBeingStolen() then
-		detected=true
-	end
-
-	-- ② 盗み動作中の敵を検知
-	if not detected then
-		local prompts=F.getOwnPlotStealPrompts()
-		for _,item in ipairs(prompts) do
-			local plr,d=F.findThiefNearPrompt(item.part,CONST.AUTO_DEFENSE_RADIUS)
-			if plr then detected=true;break end
-		end
-	end
-
-	-- ③ 基地内の敵がまだ残っていれば継続
-	if not detected then
-		local remainingEnemies=F.getEnemiesInOwnPlot()
-		if #remainingEnemies>0 then
-			detected=true
-		end
-	end
-
-	if not detected then return end
-
-	-- 基地内の敵全員を取得
-	local enemies=F.getEnemiesInOwnPlot()
-	if #enemies==0 then return end
-
-	local myChar=player.Character
-	if not myChar then return end
-	local myRoot=myChar:FindFirstChild("HumanoidRootPart")
-	if not myRoot then return end
-
-	S.autoDefenseLastAttack=now
-	S.isTeleporting=true
-	S.autoDefenseActive=true
-
-	local originPos=myRoot.Position
-	local startTime=os.clock()
-
-	F.setStatus(("Auto Defense: %d 人を攻撃中"):format(#enemies),Color3.fromRGB(255,100,100))
-
-	task.spawn(function()
-		local lastAttackTimes={}  -- { [Player] = os.clock() }
-
-		while S.autoDefenseEnabled and S.autoDefenseActive do
-			if os.clock()-startTime>CONST.AUTO_DEFENSE_MAX_ATTACK_TIME then break end
-
-			-- ★ 現在の敵リストを再取得(動的に変わる)
-			local currentEnemies=F.getEnemiesInOwnPlot()
-			if #currentEnemies==0 then break end
-
-			-- ★ 各敵について「攻撃可能か」をチェック
-			local attackable={}
-			for _,enemy in ipairs(currentEnemies) do
-				local ec=enemy.Character
-				local er=ec and ec:FindFirstChild("HumanoidRootPart")
-				local eh=ec and ec:FindFirstChildOfClass("Humanoid")
-				if er and eh and eh.Health>0 then
-					-- ★ 前回の攻撃から一定時間経っていれば再攻撃可能
-					local lastTime=lastAttackTimes[enemy] or 0
-					if os.clock()-lastTime>=CONST.AUTO_DEFENSE_REATTACK_COOLDOWN then
-						table.insert(attackable,{enemy=enemy,root=er,humanoid=eh})
-					end
-				end
-			end
-
-			if #attackable==0 then
-				-- 全員クールダウン中 → 少し待つ
-				task.wait(0.05)
-			else
-				-- 近い順にソート
-				table.sort(attackable,function(a,b)
-					local ma=player.Character and player.Character:FindFirstChild("HumanoidRootPart")
-					if not ma then return false end
-					return (a.root.Position-ma.Position).Magnitude<(b.root.Position-ma.Position).Magnitude
-				end)
-
-				for _,t in ipairs(attackable) do
-					if not S.autoDefenseEnabled then break end
-					if os.clock()-startTime>CONST.AUTO_DEFENSE_MAX_ATTACK_TIME then break end
-
-					local enemy=t.enemy
-					local er=t.root
-					local eh=t.humanoid
-
-					if eh.Health<=0 then continue end
-
-					-- 現在の自分の位置
-					local mc=player.Character
-					local mr=mc and mc:FindFirstChild("HumanoidRootPart")
-					if not mr then break end
-
-					-- ★ 敵の近くにTP(既に近ければTPしない)
-					local dist=(er.Position-mr.Position).Magnitude
-					if dist>10 then
-						F.doInstantTeleport(mc,mr,er.Position)
-					end
-
-					-- ★ 殴る
-					F.activateBat()
-
-					-- ★ 攻撃履歴を更新
-					lastAttackTimes[enemy]=os.clock()
-					S.autoDefenseLastAttacked[enemy]=os.clock()
-					S.autoDefenseAttackCount[enemy]=(S.autoDefenseAttackCount[enemy] or 0)+1
-
-					-- 次の攻撃まで少し待つ
-					task.wait(CONST.AUTO_DEFENSE_ATTACK_DELAY)
-				end
-
-				-- 全員殴ったら次のループまで待つ
-				task.wait(CONST.AUTO_DEFENSE_ATTACK_INTERVAL)
-			end
-		end
-
-		-- 元の位置へ戻る
-		local mc=player.Character
-		local mr=mc and mc:FindFirstChild("HumanoidRootPart")
-		if mc and mr and originPos then
-			F.doInstantTeleport(mc,mr,originPos)
-		end
-
-		-- 履歴クリア
-		S.autoDefenseLastAttacked={}
-		S.autoDefenseAttackCount={}
-
-		S.isTeleporting=false
-		S.autoDefenseActive=false
-
-		F.setStatus("Auto Defense 完了",Color3.fromRGB(100,220,120))
-	end)
-end
-
-function F.setAutoDefense(enabled)
-	S.autoDefenseEnabled=enabled
-	F.refreshToggles()
-	F.persistConfig()
-	if S.autoDefenseConn then S.autoDefenseConn:Disconnect();S.autoDefenseConn=nil end
-	if enabled then
-		S.autoDefenseLastAttacked={}
-		S.autoDefenseAttackCount={}
-		S.autoDefenseConn=RunService.Heartbeat:Connect(function()
-			if not S.autoDefenseEnabled then return end
-			pcall(F.doAutoDefense)
-		end)
-		F.setStatus("Auto Defense ON (盗み監視中)",Color3.fromRGB(255,100,100))
-	else
-		S.autoDefenseActive=false
-		S.autoDefenseLastAttacked={}
-		S.autoDefenseAttackCount={}
-		F.setStatus("Auto Defense OFF",Color3.fromRGB(180,180,190))
 	end
 end
 
@@ -2144,11 +1839,11 @@ end
 if UI.noGravityBtn then
 	UI.noGravityBtn.MouseButton1Click:Connect(function() pcall(function() F.setNoGravity(not S.noGravityEnabled) end) end)
 end
+if UI.invisibleBtn then
+	UI.invisibleBtn.MouseButton1Click:Connect(function() pcall(function() F.setInvisible(not S.invisibleEnabled) end) end)
+end
 if UI.autoGrabBtn then
 	UI.autoGrabBtn.MouseButton1Click:Connect(function() pcall(function() F.setAutoGrab(not S.autoGrabEnabled) end) end)
-end
-if UI.autoDefenseBtn then
-	UI.autoDefenseBtn.MouseButton1Click:Connect(function() pcall(function() F.setAutoDefense(not S.autoDefenseEnabled) end) end)
 end
 if UI.optimizerBtn then
 	UI.optimizerBtn.MouseButton1Click:Connect(function() pcall(function() F.cycleOptimizer() end) end)
@@ -2180,8 +1875,8 @@ if UI.resetConfigBtn then
 			S.noclipEnabled=false
 			S.infiniteJumpEnabled=false
 			S.noGravityEnabled=false
+			S.invisibleEnabled=false
 			S.autoGrabEnabled=false
-			S.autoDefenseEnabled=false
 			S.unwalkEnabled=false
 			S.currentWalkSpeed=CFG.currentWalkSpeed
 			S.currentGrabRadius=CFG.currentGrabRadius
@@ -2207,9 +1902,11 @@ if UI.resetConfigBtn then
 			if S.infiniteJumpLoopConn then S.infiniteJumpLoopConn:Disconnect();S.infiniteJumpLoopConn=nil end
 			if S.noGravityConn then S.noGravityConn:Disconnect();S.noGravityConn=nil end
 			if S.noGravityJumpRequestConn then S.noGravityJumpRequestConn:Disconnect();S.noGravityJumpRequestConn=nil end
+			if S.invisibleConn then S.invisibleConn:Disconnect();S.invisibleConn=nil end
+			if S.invisibleHeartbeatConn then S.invisibleHeartbeatConn:Disconnect();S.invisibleHeartbeatConn=nil end
 			if S.autoGrabConn then S.autoGrabConn:Disconnect();S.autoGrabConn=nil end
-			if S.autoDefenseConn then S.autoDefenseConn:Disconnect();S.autoDefenseConn=nil end
 			if S.unwalkConn then S.unwalkConn:Disconnect();S.unwalkConn=nil end
+			F.restoreInvisibleNow()
 			F.restoreUnWalkNow()
 			F.applyWalkSpeedNow()
 			F.setStatus("Config Reset",Color3.fromRGB(255,150,150))
@@ -2360,6 +2057,9 @@ pcall(function()
 		S.lastTeleportTime=0
 		S.respawnTPLocked=false
 		S.respawnTPPosition=nil
+		S.invisibleSavedCFrames=nil
+		S.invisibleSavedHumanoidMaxHealth=nil
+		S.invisibleSavedHumanoidHealth=nil
 		if S.noGravityEnabled then
 			task.wait(0.2)
 			local humanoid=char:FindFirstChildOfClass("Humanoid")
@@ -2372,6 +2072,10 @@ pcall(function()
 		if S.unwalkEnabled then
 			task.wait(0.1)
 			F.applyUnWalkNow()
+		end
+		if S.invisibleEnabled then
+			task.wait(0.3)
+			F.applyInvisibleNow()
 		end
 		F.saveRespawnTPPosition(char)
 	end)
@@ -2393,11 +2097,11 @@ pcall(function()
 	if S.noGravityEnabled then
 		task.spawn(function() task.wait(1);F.setNoGravity(true) end)
 	end
+	if S.invisibleEnabled then
+		task.spawn(function() task.wait(1);F.setInvisible(true) end)
+	end
 	if S.autoGrabEnabled then
 		task.spawn(function() task.wait(1);F.setAutoGrab(true) end)
-	end
-	if S.autoDefenseEnabled then
-		task.spawn(function() task.wait(1);F.setAutoDefense(true) end)
 	end
 	if S.unwalkEnabled then
 		task.spawn(function() task.wait(1);F.setUnWalk(true) end)
