@@ -1,5 +1,5 @@
 -- ============================================================
---  Mrox SABM script Part 2 (テーブル集約 + AutoDefense)
+--  Mrox SABM script Part 2 (AutoDefense強化 + InstantSteal修正)
 -- ============================================================
 print("[Mrox P2] start")
 
@@ -119,6 +119,8 @@ local S={
 	optSavedQuality=nil,
 	autoDefenseConn=nil,
 	autoDefenseLastAttack=0,
+	autoDefenseActive=false,
+	autoDefenseTargets={},
 }
 
 local CONST={
@@ -144,6 +146,9 @@ local CONST={
 	AUTO_DEFENSE_ATTACK_COUNT=3,
 	AUTO_DEFENSE_ATTACK_DELAY=0.15,
 	TELEPORT_STUCK_TIMEOUT=2.0,
+	AUTO_DEFENSE_BASE_RADIUS=30,
+	AUTO_DEFENSE_MAX_ATTACK_TIME=8.0,
+	AUTO_DEFENSE_ATTACK_INTERVAL=0.12,
 }
 
 local F={}
@@ -244,7 +249,7 @@ end
 function F.radiusToFraction(r):number
 	return math.clamp((r-GRAB_RADIUS_MIN)/(GRAB_RADIUS_MAX-GRAB_RADIUS_MIN),0,1)
 end
-function F.fractionToRadius(f:number):number
+function F.fractionToRadius(f):number
 	return math.floor(GRAB_RADIUS_MIN+f*(GRAB_RADIUS_MAX-GRAB_RADIUS_MIN)+0.5)
 end
 function F.updateGrabRadiusUI(r)
@@ -1289,22 +1294,18 @@ function F.refreshTargetList()
 end
 
 -- ============================================================
--- Auto Defense（盗み監視 → TP → 殴る → 元位置へ戻る）
+-- Auto Defense（盗み表示検知 → 基地内全員殴る → Ragdollまで殴る）
 -- ============================================================
 function F.isGrabbingBrainrot():boolean
 	local char=player.Character
 	if not char then return false end
 	local humanoid=char:FindFirstChildOfClass("Humanoid")
 	if not humanoid then return false end
-
-	-- 1) キャラ直下にToolがある（装備中）
 	for _,child in ipairs(char:GetChildren()) do
 		if child:IsA("Tool") then
 			return true
 		end
 	end
-
-	-- 2) Backpack にブレインロット系ツールがある（未装備だが所持中）
 	local backpack=player:FindFirstChildOfClass("Backpack")
 	if backpack then
 		for _,tool in ipairs(backpack:GetChildren()) do
@@ -1316,13 +1317,10 @@ function F.isGrabbingBrainrot():boolean
 			end
 		end
 	end
-
-	-- 3) PlatformStanding（盗み中のポーズ）
 	local state=humanoid:GetState()
 	if state==Enum.HumanoidStateType.PlatformStanding then
 		return true
 	end
-
 	return false
 end
 
@@ -1352,26 +1350,19 @@ function F.isThiefActing(plr,promptPart):boolean
 	local root=char:FindFirstChild("HumanoidRootPart")
 	if not humanoid or not root then return false end
 	if humanoid.Health<=0 then return false end
-
-	-- 1) ツールを所持している（ブレインロットを掴んでいる）
 	for _,child in ipairs(char:GetChildren()) do
 		if child:IsA("Tool") then
 			return true
 		end
 	end
-
-	-- 2) PlatformStanding（盗み中のポーズ）
 	local state=humanoid:GetState()
 	if state==Enum.HumanoidStateType.PlatformStanding then
 		return true
 	end
-
-	-- 3) プロンプトの近くにいる（距離で判定）
 	local d=(root.Position-promptPart.Position).Magnitude
 	if d<=10 then
 		return true
 	end
-
 	return false
 end
 
@@ -1459,6 +1450,84 @@ function F.activateBat()
 	end
 end
 
+-- 自分の基地内の敵プレイヤーを全員取得
+function F.getEnemiesInOwnPlot():{Player}
+	local list={}
+	local plotsFolder=workspace:FindFirstChild("Plots")
+	if not plotsFolder then return list end
+	local ownPlots={}
+	for _,plot in ipairs(plotsFolder:GetChildren()) do
+		if plot:IsA("Model") and F.isOwnPlot(plot) then
+			table.insert(ownPlots,plot)
+		end
+	end
+	for _,plr in ipairs(Players:GetPlayers()) do
+		if plr~=player then
+			local char=plr.Character
+			if char then
+				local root=char:FindFirstChild("HumanoidRootPart")
+				local humanoid=char:FindFirstChildOfClass("Humanoid")
+				if root and humanoid and humanoid.Health>0 then
+					for _,plot in ipairs(ownPlots) do
+						local ok=pcall(function()
+							return root:IsDescendantOf(plot)
+						end)
+						if ok then
+							table.insert(list,plr)
+							break
+						end
+					end
+				end
+			end
+		end
+	end
+	return list
+end
+
+-- 敵がRagdoll/ダウンしているか
+function F.isRagdolled(plr):boolean
+	local char=plr.Character
+	if not char then return false end
+	local humanoid=char:FindFirstChildOfClass("Humanoid")
+	if not humanoid then return false end
+	if humanoid.Health<=0 then return true end
+	local state=humanoid:GetState()
+	if state==Enum.HumanoidStateType.Ragdoll or state==Enum.HumanoidStateType.FallingDown or state==Enum.HumanoidStateType.Dead then
+		return true
+	end
+	-- HumanoidRootPart が地面に倒れている（C0 の回転で判定）
+	local root=char:FindFirstChild("HumanoidRootPart")
+	if root then
+		local up=root.CFrame.UpVector
+		if up.Y<0.5 then
+			return true
+		end
+	end
+	return false
+end
+
+-- 自分のプロットに「盗まれています」表示があるか
+function F.isBeingStolen():boolean
+	local plotsFolder=workspace:FindFirstChild("Plots")
+	if not plotsFolder then return false end
+	for _,plot in ipairs(plotsFolder:GetChildren()) do
+		if plot:IsA("Model") and F.isOwnPlot(plot) then
+			for _,desc in ipairs(plot:GetDescendants()) do
+				if desc:IsA("TextLabel") or desc:IsA("BillboardGui") then
+					local ok,txt=pcall(function() return desc.Text end)
+					if ok and txt then
+						local s=txt:lower()
+						if s:find("steal") or s:find("盗") or s:find("とられ") or s:find("stolen") or s:find("being stolen") then
+							return true
+						end
+					end
+				end
+			end
+		end
+	end
+	return false
+end
+
 function F.doAutoDefense()
 	if not S.autoDefenseEnabled then return end
 	if S.isTeleporting then return end
@@ -1466,25 +1535,24 @@ function F.doAutoDefense()
 	local now=os.clock()
 	if now-S.autoDefenseLastAttack<CONST.AUTO_DEFENSE_INTERVAL then return end
 
-	local prompts=F.getOwnPlotStealPrompts()
-	if #prompts==0 then return end
-
-	local thief=nil
-	local thiefPromptPart=nil
-	for _,item in ipairs(prompts) do
-		local plr,d=F.findThiefNearPrompt(item.part,CONST.AUTO_DEFENSE_RADIUS)
-		if plr then
-			thief=plr
-			thiefPromptPart=item.part
-			break
+	-- 「盗まれています」表示を検知 or 盗み動作中の敵を検知
+	local detected=false
+	if F.isBeingStolen() then
+		detected=true
+	end
+	if not detected then
+		local prompts=F.getOwnPlotStealPrompts()
+		for _,item in ipairs(prompts) do
+			local plr,d=F.findThiefNearPrompt(item.part,CONST.AUTO_DEFENSE_RADIUS)
+			if plr then detected=true;break end
 		end
 	end
+	if not detected then return end
 
-	if not thief then return end
-	local thiefChar=thief.Character
-	if not thiefChar then return end
-	local thiefRoot=thiefChar:FindFirstChild("HumanoidRootPart")
-	if not thiefRoot then return end
+	-- 基地内の敵全員を取得
+	local enemies=F.getEnemiesInOwnPlot()
+	if #enemies==0 then return end
+
 	local myChar=player.Character
 	if not myChar then return end
 	local myRoot=myChar:FindFirstChild("HumanoidRootPart")
@@ -1492,43 +1560,53 @@ function F.doAutoDefense()
 
 	S.autoDefenseLastAttack=now
 	S.isTeleporting=true
+	S.autoDefenseActive=true
 
-	-- 元の位置を記録
 	local originPos=myRoot.Position
+	local startTime=os.clock()
 
-	-- 敵の位置へTP
-	local tpPos=thiefRoot.Position
-	F.doInstantTeleport(myChar,myRoot,tpPos)
-
-	-- TP直後にバットを装備して殴る
-	F.activateBat()
-
-	-- 連続攻撃してから元の位置へ戻る
 	task.spawn(function()
-		for i=1,CONST.AUTO_DEFENSE_ATTACK_COUNT-1 do
-			task.wait(CONST.AUTO_DEFENSE_ATTACK_DELAY)
-			if not S.autoDefenseEnabled then break end
-			-- 敵が動いていたら追従TP
-			local c=thief.Character
-			local r=c and c:FindFirstChild("HumanoidRootPart")
-			local mc=player.Character
-			local mr=mc and mc:FindFirstChild("HumanoidRootPart")
-			if r and mr then
-				F.doInstantTeleport(mc,mr,r.Position)
+		while S.autoDefenseEnabled and S.autoDefenseActive do
+			if os.clock()-startTime>CONST.AUTO_DEFENSE_MAX_ATTACK_TIME then break end
+			local alive={}
+			for _,enemy in ipairs(enemies) do
+				local ec=enemy.Character
+				local er=ec and ec:FindFirstChild("HumanoidRootPart")
+				local eh=ec and ec:FindFirstChildOfClass("Humanoid")
+				if er and eh and eh.Health>0 then
+					if not F.isRagdolled(enemy) then
+						table.insert(alive,enemy)
+					end
+				end
 			end
-			F.activateBat()
+			if #alive==0 then break end
+			-- 生きている敵全員をTPして殴る
+			for _,enemy in ipairs(alive) do
+				if not S.autoDefenseEnabled then break end
+				if os.clock()-startTime>CONST.AUTO_DEFENSE_MAX_ATTACK_TIME then break end
+				local ec=enemy.Character
+				local er=ec and ec:FindFirstChild("HumanoidRootPart")
+				local mc=player.Character
+				local mr=mc and mc:FindFirstChild("HumanoidRootPart")
+				if er and mr then
+					F.doInstantTeleport(mc,mr,er.Position)
+					F.activateBat()
+				end
+				task.wait(CONST.AUTO_DEFENSE_ATTACK_INTERVAL)
+			end
+			task.wait(CONST.AUTO_DEFENSE_ATTACK_INTERVAL)
 		end
 		-- 元の位置へ戻る
-		task.wait(0.05)
 		local mc=player.Character
 		local mr=mc and mc:FindFirstChild("HumanoidRootPart")
 		if mc and mr and originPos then
 			F.doInstantTeleport(mc,mr,originPos)
 		end
 		S.isTeleporting=false
+		S.autoDefenseActive=false
 	end)
 
-	F.setStatus(("Auto Defense: %s を攻撃"):format(thief.Name),Color3.fromRGB(255,100,100))
+	F.setStatus(("Auto Defense: %d 人を攻撃中"):format(#enemies),Color3.fromRGB(255,100,100))
 end
 
 function F.setAutoDefense(enabled)
@@ -1543,6 +1621,7 @@ function F.setAutoDefense(enabled)
 		end)
 		F.setStatus("Auto Defense ON (盗み監視中)",Color3.fromRGB(255,100,100))
 	else
+		S.autoDefenseActive=false
 		F.setStatus("Auto Defense OFF",Color3.fromRGB(180,180,190))
 	end
 end
@@ -1808,18 +1887,55 @@ function F.instantReset()
 	pcall(function() humanoid.Health=0 end)
 end
 
+-- ============================================================
+-- Instant Steal のTP先：初回リスポーン後、動けるようになった位置
+-- ============================================================
 function F.saveRespawnTPPosition(char)
 	if S.respawnTPLocked then return end
 	task.spawn(function()
-		task.wait(CONST.SPAWN_SAVE_DELAY)
+		-- 1) キャラ出現直後はまだ空中/落下中なので待つ
+		task.wait(0.3)
 		if player.Character~=char then return end
 		if S.respawnTPLocked then return end
-		local root=char:FindFirstChild("HumanoidRootPart")
-		if not root then return end
-		local resolved=F.resolveTargetPosition(root.Position)
-		S.respawnTPPosition=resolved
-		S.respawnTPLocked=true
-		F.setStatus(("リスポーン位置を保存: (%.0f, %.0f, %.0f)"):format(resolved.X,resolved.Y,resolved.Z),Color3.fromRGB(100,220,120))
+
+		-- 2) HumanoidRootPart が安定するまで待つ（最大2秒）
+		local stableCount=0
+		local lastPos=nil
+		local startWait=os.clock()
+		while os.clock()-startWait<2.0 do
+			if player.Character~=char then return end
+			local root=char:FindFirstChild("HumanoidRootPart")
+			local humanoid=char:FindFirstChildOfClass("Humanoid")
+			if root and humanoid and humanoid.Health>0 then
+				local p=root.Position
+				if lastPos and (p-lastPos).Magnitude<0.5 then
+					stableCount+=1
+					if stableCount>=3 then
+						-- 位置が安定した
+						local resolved=F.resolveTargetPosition(p)
+						S.respawnTPPosition=resolved
+						S.respawnTPLocked=true
+						F.setStatus(("リスポーン位置を保存: (%.0f, %.0f, %.0f)"):format(resolved.X,resolved.Y,resolved.Z),Color3.fromRGB(100,220,120))
+						return
+					end
+				else
+					stableCount=0
+				end
+				lastPos=p
+			end
+			task.wait(0.1)
+		end
+
+		-- 3) タイムアウトした場合、現在位置をそのまま保存
+		if player.Character==char and not S.respawnTPLocked then
+			local root=char:FindFirstChild("HumanoidRootPart")
+			if root then
+				local resolved=F.resolveTargetPosition(root.Position)
+				S.respawnTPPosition=resolved
+				S.respawnTPLocked=true
+				F.setStatus(("リスポーン位置を保存(タイムアウト): (%.0f, %.0f, %.0f)"):format(resolved.X,resolved.Y,resolved.Z),Color3.fromRGB(100,220,120))
+			end
+		end
 	end)
 end
 
@@ -2150,6 +2266,8 @@ pcall(function()
 	player.CharacterAdded:Connect(function(char)
 		F.cancelActive()
 		S.lastTeleportTime=0
+		S.respawnTPLocked=false
+		S.respawnTPPosition=nil
 		if S.noGravityEnabled then
 			task.wait(0.2)
 			local humanoid=char:FindFirstChildOfClass("Humanoid")
