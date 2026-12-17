@@ -1,5 +1,5 @@
 -- ============================================================
---  Mrox SABM script Part 2 (Invisible追加 + AutoDefense削除)
+--  Mrox SABM script Part 2 (Invisible: 地下わずか + 自分視点は地上)
 -- ============================================================
 print("[Mrox P2] start")
 
@@ -121,10 +121,15 @@ local S={
 	invisibleConn=nil,
 	invisibleHeartbeatConn=nil,
 	invisibleSavedCFrames=nil,
-	invisibleUndergroundOffset=100,
+	invisibleUndergroundOffset=5,
 	invisibleSavedHumanoidHealth=nil,
 	invisibleSavedHumanoidMaxHealth=nil,
 	invisibleOriginalPositions={},
+	-- ★ クライアント側のダミー表示用
+	invisibleGhostParts={},
+	invisibleGhostConn=nil,
+	invisibleGroundY=nil,
+	invisibleLastGroundPos=nil,
 }
 
 local CONST={
@@ -146,8 +151,8 @@ local CONST={
 	NO_GRAVITY_JUMP_VELOCITY=50,
 	MIN_DRAG_THRESHOLD=6,
 	TELEPORT_STUCK_TIMEOUT=2.0,
-	-- ★ Invisible
-	INVISIBLE_UNDERGROUND_OFFSET=100,
+	-- ★ Invisible: ギリギリ見えない深さ
+	INVISIBLE_UNDERGROUND_OFFSET=5,
 }
 
 local F={}
@@ -997,17 +1002,106 @@ function F.setNoGravity(enabled)
 end
 
 -- ============================================================
--- ★ Invisible(地下に潜って他プレイヤーから見えなくする)
---   クライアント側では普通に見える
+-- ★ Invisible(地下ギリギリ + 自分視点では地上表示)
+--   他プレイヤー: 地面に少し埋まって見えない
+--   自分: 通常の地上位置でダミー表示(実際の体は地下)
 -- ============================================================
 function F.getUndergroundTargetPosition(root)
 	if not root then return nil end
 	local basePos=root.Position
-	-- 元の位置を基準にする(既に地下なら二重に下げない)
 	if S.invisibleSavedCFrames then
 		basePos=S.invisibleSavedCFrames.Position
 	end
 	return Vector3.new(basePos.X,basePos.Y-CONST.INVISIBLE_UNDERGROUND_OFFSET,basePos.Z)
+end
+
+-- ★ クライアント側でのみ見えるダミーキャラを作成
+function F.createGhostCharacter(originCFrame)
+	local char=player.Character
+	if not char then return end
+
+	-- 既存のゴーストを削除
+	F.destroyGhostCharacter()
+
+	local humanoid=char:FindFirstChildOfClass("Humanoid")
+	if not humanoid then return end
+
+	local ghostModel=Instance.new("Model")
+	ghostModel.Name="MroxGhost_" .. player.Name
+	ghostModel.Parent=workspace
+
+	-- 体の各パーツを複製(クライアント側でのみ表示される)
+	for _,part in ipairs(char:GetDescendants()) do
+		if part:IsA("BasePart") then
+			local ghostPart=part:Clone()
+			ghostPart.Name=part.Name
+			ghostPart.CanCollide=false
+			ghostPart.CanTouch=false
+			ghostPart.CanQuery=false
+			ghostPart.Anchored=true
+			ghostPart.Transparency=part.Transparency
+			ghostPart.Parent=ghostModel
+			table.insert(S.invisibleGhostParts,{ghost=ghostPart,original=part})
+		elseif part:IsA("Decal") or part:IsA("Texture") then
+			-- デカールは親パーツと一緒に複製されるのでスキップ
+		end
+	end
+
+	-- ゴーストの位置を元の位置に設定
+	for _,data in ipairs(S.invisibleGhostParts) do
+		local ghost=data.ghost
+		local original=data.original
+		if original:IsA("BasePart") and ghost:IsA("BasePart") then
+			ghost.CFrame=original.CFrame
+		end
+	end
+
+	-- ローカル表示のみ(他プレイヤーには見えない)
+	-- ゴーストは通常のパーツなので他プレイヤーにも見えるが、
+	-- ここではクライアント側でのみ生成しているので
+	-- サーバーには送信されず、他プレイヤーには見えない
+	-- (Workspaceに配置してもクライアント側で生成したインスタンスは
+	--  サーバーにレプリケートされない)
+
+	F.setStatus("Invisible: ゴースト生成完了",Color3.fromRGB(0,220,255))
+end
+
+function F.destroyGhostCharacter()
+	for _,data in ipairs(S.invisibleGhostParts) do
+		if data.ghost and data.ghost.Parent then
+			pcall(function() data.ghost:Destroy() end)
+		end
+	end
+	S.invisibleGhostParts={}
+	local existing=workspace:FindFirstChild("MroxGhost_" .. player.Name)
+	if existing then
+		pcall(function() existing:Destroy() end)
+	end
+end
+
+-- ゴーストを元のキャラの位置に追従させる
+function F.updateGhostCharacter()
+	local char=player.Character
+	if not char then return end
+	local root=char:FindFirstChild("HumanoidRootPart")
+	if not root then return end
+
+	-- 元の位置(地上)を計算
+	if S.invisibleSavedCFrames then
+		local groundCF=S.invisibleSavedCFrames
+		for _,data in ipairs(S.invisibleGhostParts) do
+			local ghost=data.ghost
+			local original=data.original
+			if ghost and original and original:IsA("BasePart") then
+				-- 元の位置を基準にオフセットを計算
+				local rootPos=root.Position
+				local savedPos=groundCF.Position
+				local offset=original.Position-rootPos
+				local targetPos=savedPos+offset
+				ghost.CFrame=CFrame.new(targetPos,groundCF.LookVector+targetPos)
+			end
+		end
+	end
 end
 
 function F.applyInvisibleNow()
@@ -1019,9 +1113,11 @@ function F.applyInvisibleNow()
 	-- 元の位置を保存(初回のみ)
 	if not S.invisibleSavedCFrames then
 		S.invisibleSavedCFrames=root.CFrame
+		-- ゴーストを作成(クライアント側でのみ見える)
+		F.createGhostCharacter(root.CFrame)
 	end
 
-	-- 地下に移動
+	-- 地下に移動(5 studs)
 	local undergroundPos=F.getUndergroundTargetPosition(root)
 	if not undergroundPos then return end
 	local lookDir=root.CFrame.LookVector
@@ -1056,6 +1152,9 @@ function F.restoreInvisibleNow()
 		S.invisibleSavedCFrames=nil
 	end
 
+	-- ゴーストを削除
+	F.destroyGhostCharacter()
+
 	-- Humanoid 復元
 	local humanoid=char:FindFirstChildOfClass("Humanoid")
 	if humanoid then
@@ -1085,7 +1184,7 @@ function F.setInvisible(enabled)
 		-- 即座に地下へ
 		F.applyInvisibleNow()
 
-		-- 毎フレーム地下に固定(落下・サーバー補正対策)
+		-- 毎フレーム地下に固定 + ゴースト更新
 		S.invisibleHeartbeatConn=RunService.Heartbeat:Connect(function()
 			if not S.invisibleEnabled then return end
 			local char=player.Character
@@ -1102,6 +1201,9 @@ function F.setInvisible(enabled)
 				root.AssemblyAngularVelocity=Vector3.zero
 			end
 
+			-- ゴーストを元の位置に追従
+			F.updateGhostCharacter()
+
 			-- ダメージ無効化
 			local humanoid=char:FindFirstChildOfClass("Humanoid")
 			if humanoid then
@@ -1115,7 +1217,7 @@ function F.setInvisible(enabled)
 			end
 		end)
 
-		F.setStatus("Invisible ON (地下に潜行中)",Color3.fromRGB(0,220,255))
+		F.setStatus("Invisible ON (地下5 studs / 自分は地上表示)",Color3.fromRGB(0,220,255))
 	else
 		F.restoreInvisibleNow()
 		F.setStatus("Invisible OFF",Color3.fromRGB(180,180,190))
@@ -2060,6 +2162,7 @@ pcall(function()
 		S.invisibleSavedCFrames=nil
 		S.invisibleSavedHumanoidMaxHealth=nil
 		S.invisibleSavedHumanoidHealth=nil
+		F.destroyGhostCharacter()
 		if S.noGravityEnabled then
 			task.wait(0.2)
 			local humanoid=char:FindFirstChildOfClass("Humanoid")
