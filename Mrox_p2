@@ -1451,24 +1451,46 @@ function F.getPromptPart(prompt):BasePart?
 	return parent:FindFirstChildWhichIsA("BasePart",true)
 end
 
--- ★ ブレインロット専用フィルタ
+-- ★★ 大幅に厳格化: 購入/管理系を完全除外 + 他拠点のみ + steal/rob/grab限定
 function F.isStealPrompt(prompt):boolean
 	if not prompt or not prompt.Parent then return false end
 	local at=(prompt.ActionText or ""):lower()
 	local ot=(prompt.ObjectText or ""):lower()
 
-	local excludePatterns={"buy","shop","purchase","open","use","craft",
-		"upgrade","sell","feed","door","chest","box","deposit","withdraw"}
-	for _,kw in ipairs(excludePatterns) do
+	-- 購入/管理/ショップ系を明示除外
+	local rejectWords={
+		"buy","purchase","shop","claim","rent","lease","open","use",
+		"craft","upgrade","sell","feed","deposit","withdraw","own",
+		"build","unlock","spawn","start","begin","enter","exit",
+		"portal","teleport","activate","select","choose","pick",
+		"collect","harvest","manage","place","equip","store"
+	}
+	for _,kw in ipairs(rejectWords) do
 		if at:find(kw,1,true) then return false end
 	end
 
-	if at:find("steal") or at:find("rob") or at:find("盗") then return true end
-	if ot:find("steal") or ot:find("rob") then return true end
-
+	-- プロンプトが設置されているパーツと所属プロットを取得
 	local part=F.getPromptPart(prompt)
+	local plot=nil
+	local isOwnPlot=false
 	if part then
-		local plot=part:FindFirstAncestorOfClass("Model")
+		plot=part:FindFirstAncestorOfClass("Model")
+		if plot then isOwnPlot=F.isOwnPlot(plot) end
+	end
+
+	-- 強い採用: ActionText に steal/rob/grab (他拠点のみ)
+	if at:find("steal") or at:find("rob") or at:find("grab") or at:find("盗") then
+		if isOwnPlot then return false end
+		return true
+	end
+
+	-- ObjectText に steal/rob (他拠点のみ)
+	if (ot:find("steal") or ot:find("rob")) and not isOwnPlot then
+		return true
+	end
+
+	-- フォールバック: ブレインロット + $収益テキスト (他拠点のみ)
+	if (ot:find("brainrot") or ot:find("brain")) and not isOwnPlot then
 		if plot then
 			local earn=""
 			pcall(function()
@@ -1574,7 +1596,7 @@ function F.triggerPromptAtPosition(prompt, surfacePos)
 	S.invisibleSuspend=false
 end
 
--- ★ NEW: Bypass Wall(基地外のブレインロットにTP→盗む→元位置へ戻る)
+-- ★★ Bypass Wall: 現在地(窓)から一番近いブレインロットにTP→盗む→元位置へ戻る
 function F.bypassTeleportAndSteal(prompt, promptPos)
 	if not prompt or not prompt.Parent then return end
 	if not promptPos then return end
@@ -1586,45 +1608,61 @@ function F.bypassTeleportAndSteal(prompt, promptPos)
 			F.triggerPromptAtPosition(prompt, promptPos)
 		end)
 		S.bypassInProgress=false
+		S.lastStealTime=os.clock()
 		if not ok then warn("[Mrox] bypass invisible error: "..tostring(err)) end
 		return
 	end
 
-	local char=player.Character
-	if not char then S.bypassInProgress=false; return end
-	local root=char:FindFirstChild("HumanoidRootPart")
-	local humanoid=char:FindFirstChildOfClass("Humanoid")
-	if not root or not humanoid then S.bypassInProgress=false; return end
+	local ok2, err2 = pcall(function()
+		local char=player.Character
+		if not char then return end
+		local root=char:FindFirstChild("HumanoidRootPart")
+		local humanoid=char:FindFirstChildOfClass("Humanoid")
+		if not root or not humanoid then return end
 
-	local originCF = root.CFrame
-	local resolvedTarget = F.resolveTargetPosition(promptPos)
+		local originCF = root.CFrame
+		local resolvedTarget = F.resolveTargetPosition(promptPos)
 
-	F.disableDangerStates(humanoid)
+		F.disableDangerStates(humanoid)
 
-	-- ターゲット位置へTP
-	root.CFrame = CFrame.new(resolvedTarget)
-	root.AssemblyLinearVelocity = Vector3.zero
-	root.AssemblyAngularVelocity = Vector3.zero
-	F.holdPosition(root, Vector3.new(0,0,-1), 0.02)
+		-- 位置を固定するヘルパー(入力で動かないように)
+		local function pinAt(pos, duration)
+			local start = os.clock()
+			while os.clock() - start < duration do
+				if player.Character ~= char then return end
+				if humanoid.Health <= 0 then return end
+				if not root.Parent then return end
+				root.CFrame = CFrame.new(pos)
+				root.AssemblyLinearVelocity = Vector3.zero
+				root.AssemblyAngularVelocity = Vector3.zero
+				RunService.Heartbeat:Wait()
+			end
+		end
 
-	RunService.Heartbeat:Wait()
-	task.wait(CONST.SURFACE_REPLICATION_WAIT)
+		-- ターゲット位置へTP + レプリケーション待ち
+		pinAt(resolvedTarget, CONST.SURFACE_REPLICATION_WAIT)
 
-	if humanoid.Health>0 then
-		pcall(function() F.triggerPrompt(prompt) end)
+		-- 盗み実行
+		if humanoid.Health>0 and player.Character==char then
+			pcall(function() F.triggerPrompt(prompt) end)
+		end
+		task.wait(CONST.SURFACE_TRIGGER_HOLD)
+
+		-- 元位置(窓)へ復帰
+		if player.Character==char then
+			root.CFrame = originCF
+			root.AssemblyLinearVelocity = Vector3.zero
+			root.AssemblyAngularVelocity = Vector3.zero
+		end
+
+		pcall(function() F.restoreStates(humanoid) end)
+	end)
+
+	if not ok2 then
+		warn("[Mrox] bypass error: " .. tostring(err2))
 	end
-	task.wait(CONST.SURFACE_TRIGGER_HOLD)
-
-	-- 元位置へ復帰
-	if player.Character==char then
-		root.CFrame = originCF
-		root.AssemblyLinearVelocity = Vector3.zero
-		root.AssemblyAngularVelocity = Vector3.zero
-		F.holdPosition(root, originCF.LookVector, 0.02)
-	end
-
-	F.restoreStates(humanoid)
 	S.bypassInProgress=false
+	S.lastStealTime=os.clock()
 end
 
 function F.isOwnPlot(plot):boolean
@@ -1756,26 +1794,27 @@ function F.runAutoGrab()
 		if S.isTeleporting then return end
 		S.lastStealTime=now
 		local pos=F.getEffectivePosition()
-		local searchRadius = S.bypassWallEnabled and CONST.BYPASS_MAX_RADIUS or S.currentGrabRadius
-		if S.grabMode=="All" then
-			local prompt,promptDist,promptPos=F.findClosestPrompt(pos,searchRadius)
+
+		-- ★ Bypass Wall: 現在地(窓)から一番近いブレインロットを無条件で狙う
+		if S.bypassWallEnabled then
+			local prompt,promptDist,promptPos=F.findClosestPrompt(pos, CONST.BYPASS_MAX_RADIUS)
 			if prompt then
-				if S.bypassWallEnabled then
-					F.bypassTeleportAndSteal(prompt,promptPos)
-				else
-					F.triggerPromptAtPosition(prompt,promptPos)
-				end
+				F.bypassTeleportAndSteal(prompt,promptPos)
+			end
+			return
+		end
+
+		if S.grabMode=="All" then
+			local prompt,promptDist,promptPos=F.findClosestPrompt(pos,S.currentGrabRadius)
+			if prompt then
+				F.triggerPromptAtPosition(prompt,promptPos)
 				F.setStatus(("AutoGrab[All]: Steal (%.1f studs)"):format(promptDist),Color3.fromRGB(100,220,120))
 			end
 		else
 			if not S.selectedTargetUid then F.setStatus("Target未選択",Color3.fromRGB(255,200,100)); return end
-			local prompt,promptDist,promptPos=F.findTargetPrompt(pos,searchRadius)
+			local prompt,promptDist,promptPos=F.findTargetPrompt(pos,S.currentGrabRadius)
 			if prompt then
-				if S.bypassWallEnabled then
-					F.bypassTeleportAndSteal(prompt,promptPos)
-				else
-					F.triggerPromptAtPosition(prompt,promptPos)
-				end
+				F.triggerPromptAtPosition(prompt,promptPos)
 				F.setStatus(("AutoGrab[Target]: Steal (%.1f studs)"):format(promptDist),Color3.fromRGB(255,150,200))
 			else
 				F.setStatus("Targetが範囲外です",Color3.fromRGB(255,200,100))
@@ -1809,13 +1848,12 @@ function F.setAutoGrab(enabled)
 	end
 end
 
--- ★ NEW: Bypass Wall トグル
 function F.setBypassWall(enabled)
 	S.bypassWallEnabled=enabled
 	F.refreshToggles()
 	F.persistConfig()
 	if enabled then
-		F.setStatus("Bypass Wall ON (自動TP盗みモード)",Color3.fromRGB(255,100,180))
+		F.setStatus("Bypass Wall ON (窓位置→最近→盗む→戻る)",Color3.fromRGB(255,100,180))
 	else
 		F.setStatus("Bypass Wall OFF",Color3.fromRGB(180,180,190))
 	end
