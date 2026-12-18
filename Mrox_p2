@@ -1,5 +1,5 @@
 -- ============================================================
---  Mrox SABM script Part 2 (Invisible + Bypass Wall + AutoGrab Fix)
+--  Mrox SABM script Part 2 (Invisible + Auto Steal All + AutoGrab Fix)
 -- ============================================================
 print("[Mrox P2] start")
 
@@ -18,7 +18,7 @@ local UI={
 	stealPage=M.stealPage, togglePage=M.togglePage, perfPage=M.perfPage,
 	tweenBtn=M.tweenBtn, instantBtn=M.instantBtn, teleportBtn=M.teleportBtn,
 	forwardTPBtn=M.forwardTPBtn, instantResetBtn=M.instantResetBtn, autoReturnBtn=M.autoReturnBtn,
-	bypassWallBtn=M.bypassWallBtn,
+	autoStealAllBtn=M.autoStealAllBtn,
 	noclipBtn=M.noclipBtn, infiniteJumpBtn=M.infiniteJumpBtn, noGravityBtn=M.noGravityBtn,
 	invisibleBtn=M.invisibleBtn, autoGrabBtn=M.autoGrabBtn, optimizerBtn=M.optimizerBtn,
 	unwalkBtn=M.unwalkBtn, openGrabWindowBtn=M.openGrabWindowBtn, resetConfigBtn=M.resetConfigBtn,
@@ -54,7 +54,10 @@ local S={
 	optimizerLevel=0,
 	unwalkEnabled=SAVED.unwalkEnabled or false,
 	autoReturnEnabled=SAVED.autoReturnEnabled or false,
-	bypassWallEnabled=SAVED.bypassWallEnabled or false,
+	-- ★ Auto Steal All
+	autoStealAllEnabled=SAVED.autoStealAllEnabled or false,
+	autoStealAllActive=false,
+	autoStealAllCancelled=false,
 	bypassInProgress=false,
 	currentMode=SAVED.currentMode or "Tween",
 	currentSpeed=SAVED.currentSpeed or 200,
@@ -132,7 +135,8 @@ local CONST={
 	WALL_BUFFER=1.0,
 	WALL_FACING_DOT=-0.3,
 	VIRTUAL_MIN_Y=-200,
-	BYPASS_MAX_RADIUS=999999,
+	AUTO_STEAL_MAX_RADIUS=999999,
+	AUTO_STEAL_CYCLE_WAIT=0.15,
 }
 
 local F={}
@@ -170,7 +174,7 @@ function F.persistConfig()
 	SAVED.currentMode=S.currentMode
 	SAVED.currentSpeed=S.currentSpeed
 	SAVED.autoReturnEnabled=S.autoReturnEnabled
-	SAVED.bypassWallEnabled=S.bypassWallEnabled
+	SAVED.autoStealAllEnabled=S.autoStealAllEnabled
 	SAVED.noclipEnabled=S.noclipEnabled
 	SAVED.infiniteJumpEnabled=S.infiniteJumpEnabled
 	SAVED.noGravityEnabled=S.noGravityEnabled
@@ -261,7 +265,12 @@ function F.refreshToggles()
 	F.updateToggle(UI.autoGrabBtn,"Auto Grab",S.autoGrabEnabled)
 	F.updateToggle(UI.unwalkBtn,"UnWalk",S.unwalkEnabled)
 	F.updateToggle(UI.autoReturnBtn,"Auto Return",S.autoReturnEnabled)
-	F.updateToggle(UI.bypassWallBtn,"Bypass Wall",S.bypassWallEnabled)
+	-- ★ Auto Steal All ボタン(アクティブ or 有効でON表示)
+	if UI.autoStealAllBtn then
+		local show = S.autoStealAllEnabled or S.autoStealAllActive
+		UI.autoStealAllBtn.Text = "Auto Steal All"..(show and ": ON" or ": OFF")
+		UI.autoStealAllBtn.BackgroundColor3 = show and BTN_ON or BTN_OFF
+	end
 	F.updateOptimizerButton()
 end
 
@@ -338,7 +347,7 @@ function F.setupDrag(frame,handle,getTargetFrame)
 end
 
 -- ============================================================
--- Optimizer
+-- Optimizer (元と同じ)
 -- ============================================================
 local WHITE=Color3.new(1,1,1)
 function F.optSet(f,inst,prop,val)
@@ -1451,13 +1460,11 @@ function F.getPromptPart(prompt):BasePart?
 	return parent:FindFirstChildWhichIsA("BasePart",true)
 end
 
--- ★★ 大幅に厳格化: 購入/管理系を完全除外 + 他拠点のみ + steal/rob/grab限定
 function F.isStealPrompt(prompt):boolean
 	if not prompt or not prompt.Parent then return false end
 	local at=(prompt.ActionText or ""):lower()
 	local ot=(prompt.ObjectText or ""):lower()
 
-	-- 購入/管理/ショップ系を明示除外
 	local rejectWords={
 		"buy","purchase","shop","claim","rent","lease","open","use",
 		"craft","upgrade","sell","feed","deposit","withdraw","own",
@@ -1469,7 +1476,6 @@ function F.isStealPrompt(prompt):boolean
 		if at:find(kw,1,true) then return false end
 	end
 
-	-- プロンプトが設置されているパーツと所属プロットを取得
 	local part=F.getPromptPart(prompt)
 	local plot=nil
 	local isOwnPlot=false
@@ -1478,18 +1484,15 @@ function F.isStealPrompt(prompt):boolean
 		if plot then isOwnPlot=F.isOwnPlot(plot) end
 	end
 
-	-- 強い採用: ActionText に steal/rob/grab (他拠点のみ)
 	if at:find("steal") or at:find("rob") or at:find("grab") or at:find("盗") then
 		if isOwnPlot then return false end
 		return true
 	end
 
-	-- ObjectText に steal/rob (他拠点のみ)
 	if (ot:find("steal") or ot:find("rob")) and not isOwnPlot then
 		return true
 	end
 
-	-- フォールバック: ブレインロット + $収益テキスト (他拠点のみ)
 	if (ot:find("brainrot") or ot:find("brain")) and not isOwnPlot then
 		if plot then
 			local earn=""
@@ -1596,24 +1599,19 @@ function F.triggerPromptAtPosition(prompt, surfacePos)
 	S.invisibleSuspend=false
 end
 
--- ★★ Bypass Wall: 現在地(窓)から一番近いブレインロットにTP→盗む→元位置へ戻る
+-- ★★ Bypass/TP steal cycle(キャンセルチェック付き)
 function F.bypassTeleportAndSteal(prompt, promptPos)
 	if not prompt or not prompt.Parent then return end
 	if not promptPos then return end
 	if S.bypassInProgress then return end
-	S.bypassInProgress=true
+	S.bypassInProgress = true
 
-	if S.invisibleEnabled then
-		local ok,err=pcall(function()
+	local ok, err = pcall(function()
+		if S.invisibleEnabled then
 			F.triggerPromptAtPosition(prompt, promptPos)
-		end)
-		S.bypassInProgress=false
-		S.lastStealTime=os.clock()
-		if not ok then warn("[Mrox] bypass invisible error: "..tostring(err)) end
-		return
-	end
+			return
+		end
 
-	local ok2, err2 = pcall(function()
 		local char=player.Character
 		if not char then return end
 		local root=char:FindFirstChild("HumanoidRootPart")
@@ -1625,31 +1623,29 @@ function F.bypassTeleportAndSteal(prompt, promptPos)
 
 		F.disableDangerStates(humanoid)
 
-		-- 位置を固定するヘルパー(入力で動かないように)
-		local function pinAt(pos, duration)
-			local start = os.clock()
-			while os.clock() - start < duration do
-				if player.Character ~= char then return end
-				if humanoid.Health <= 0 then return end
-				if not root.Parent then return end
-				root.CFrame = CFrame.new(pos)
-				root.AssemblyLinearVelocity = Vector3.zero
-				root.AssemblyAngularVelocity = Vector3.zero
-				RunService.Heartbeat:Wait()
-			end
+		-- TP to target
+		root.CFrame = CFrame.new(resolvedTarget)
+		root.AssemblyLinearVelocity = Vector3.zero
+		root.AssemblyAngularVelocity = Vector3.zero
+
+		-- Replication wait with cancel check
+		local cancelDetected = false
+		local startTime = os.clock()
+		while os.clock() - startTime < CONST.SURFACE_REPLICATION_WAIT do
+			if player.Character ~= char then cancelDetected = true; break end
+			if humanoid.Health <= 0 then cancelDetected = true; break end
+			if S.autoStealAllCancelled then cancelDetected = true; break end
+			RunService.Heartbeat:Wait()
 		end
 
-		-- ターゲット位置へTP + レプリケーション待ち
-		pinAt(resolvedTarget, CONST.SURFACE_REPLICATION_WAIT)
-
-		-- 盗み実行
-		if humanoid.Health>0 and player.Character==char then
+		-- Fire prompt only if not cancelled
+		if not cancelDetected and humanoid.Health > 0 and player.Character == char then
 			pcall(function() F.triggerPrompt(prompt) end)
+			task.wait(CONST.SURFACE_TRIGGER_HOLD)
 		end
-		task.wait(CONST.SURFACE_TRIGGER_HOLD)
 
-		-- 元位置(窓)へ復帰
-		if player.Character==char then
+		-- Return to origin
+		if player.Character == char and root.Parent then
 			root.CFrame = originCF
 			root.AssemblyLinearVelocity = Vector3.zero
 			root.AssemblyAngularVelocity = Vector3.zero
@@ -1658,11 +1654,11 @@ function F.bypassTeleportAndSteal(prompt, promptPos)
 		pcall(function() F.restoreStates(humanoid) end)
 	end)
 
-	if not ok2 then
-		warn("[Mrox] bypass error: " .. tostring(err2))
+	if not ok then
+		warn("[Mrox] bypass error: " .. tostring(err))
 	end
-	S.bypassInProgress=false
-	S.lastStealTime=os.clock()
+	S.bypassInProgress = false
+	S.lastStealTime = os.clock()
 end
 
 function F.isOwnPlot(plot):boolean
@@ -1786,23 +1782,110 @@ function F.findTargetPrompt(pos,radius)
 	return nil,radius,nil
 end
 
+-- ============================================================
+-- ★★ Auto Steal All (bypass機能 + insta steal位置へ移動して継続)
+-- ============================================================
+function F.autoStealAllStart()
+	if S.autoStealAllActive then return end
+	if not player.Character then
+		F.setStatus("キャラクターが見つかりません",Color3.fromRGB(255,100,100))
+		return
+	end
+
+	S.autoStealAllEnabled = true
+	S.autoStealAllCancelled = false
+	F.refreshToggles()
+	F.persistConfig()
+	F.setStatus("Auto Steal All ON",Color3.fromRGB(255,100,180))
+
+	task.spawn(F.autoStealAllLoop)
+end
+
+function F.autoStealAllStop()
+	S.autoStealAllEnabled = false
+	S.autoStealAllCancelled = true
+	F.refreshToggles()
+	F.persistConfig()
+	F.setStatus("Auto Steal All: キャンセル中...",Color3.fromRGB(255,200,100))
+end
+
+function F.autoStealAllLoop()
+	if S.autoStealAllActive then return end
+	S.autoStealAllActive = true
+
+	local anchorPos = F.getEffectivePosition()
+	local firstStealDone = false
+
+	while S.autoStealAllEnabled and not S.autoStealAllCancelled do
+		local char = player.Character
+		local root = char and char:FindFirstChild("HumanoidRootPart")
+		local humanoid = char and char:FindFirstChildOfClass("Humanoid")
+
+		if not char or not root or not humanoid then
+			task.wait(0.3)
+		else
+			-- Find nearest brainrot from current anchor (unlimited radius)
+			local prompt, dist, promptPos = F.findClosestPrompt(anchorPos, CONST.AUTO_STEAL_MAX_RADIUS)
+
+			if prompt then
+				F.bypassTeleportAndSteal(prompt, promptPos)
+
+				if S.autoStealAllCancelled then break end
+
+				-- ★ 初回steal完了後: insta steal位置へ移動して anchor を更新
+				if not firstStealDone then
+					firstStealDone = true
+					if S.respawnTPPosition then
+						anchorPos = S.respawnTPPosition
+						local c = player.Character
+						if c then
+							local r = c:FindFirstChild("HumanoidRootPart")
+							if r then
+								r.CFrame = CFrame.new(anchorPos)
+								r.AssemblyLinearVelocity = Vector3.zero
+								r.AssemblyAngularVelocity = Vector3.zero
+							end
+						end
+						F.setStatus("Auto Steal All: insta steal位置で継続",Color3.fromRGB(255,100,180))
+					end
+				end
+
+				task.wait(CONST.AUTO_STEAL_CYCLE_WAIT)
+			else
+				-- No targets, wait and retry
+				task.wait(0.5)
+			end
+		end
+	end
+
+	S.autoStealAllActive = false
+	S.autoStealAllCancelled = false
+	S.autoStealAllEnabled = false
+	F.refreshToggles()
+	F.persistConfig()
+	F.setStatus("Auto Steal All OFF",Color3.fromRGB(180,180,190))
+end
+
+function F.setAutoStealAll(enabled)
+	if enabled then
+		F.autoStealAllStart()
+	else
+		F.autoStealAllStop()
+	end
+end
+
+-- ============================================================
+-- Auto Grab(通常時: 半径内のstealプロンプトを押す)
+-- ============================================================
 function F.runAutoGrab()
 	pcall(function()
+		if S.autoStealAllEnabled or S.autoStealAllActive then return end  -- ★ Auto Steal All中は実行しない
 		local now=os.clock()
 		if now-S.lastStealTime<CONST.STEAL_COOLDOWN then return end
 		if S.bypassInProgress then return end
 		if S.isTeleporting then return end
 		S.lastStealTime=now
 		local pos=F.getEffectivePosition()
-
-		-- ★ Bypass Wall: 現在地(窓)から一番近いブレインロットを無条件で狙う
-		if S.bypassWallEnabled then
-			local prompt,promptDist,promptPos=F.findClosestPrompt(pos, CONST.BYPASS_MAX_RADIUS)
-			if prompt then
-				F.bypassTeleportAndSteal(prompt,promptPos)
-			end
-			return
-		end
 
 		if S.grabMode=="All" then
 			local prompt,promptDist,promptPos=F.findClosestPrompt(pos,S.currentGrabRadius)
@@ -1835,6 +1918,7 @@ function F.setAutoGrab(enabled)
 			if S.invisibleSuspend then return end
 			if S.surfaceForTool then return end
 			if S.bypassInProgress then return end
+			if S.autoStealAllEnabled or S.autoStealAllActive then return end
 			local now=os.clock()
 			if now-S.lastAutoGrabCheck>=CONST.AUTO_GRAB_INTERVAL then
 				S.lastAutoGrabCheck=now
@@ -1845,17 +1929,6 @@ function F.setAutoGrab(enabled)
 		F.setStatus(("Auto Grab ON (%s)"):format(modeText),Color3.fromRGB(255,100,180))
 	else
 		F.setStatus("Auto Grab OFF",Color3.fromRGB(180,180,190))
-	end
-end
-
-function F.setBypassWall(enabled)
-	S.bypassWallEnabled=enabled
-	F.refreshToggles()
-	F.persistConfig()
-	if enabled then
-		F.setStatus("Bypass Wall ON (窓位置→最近→盗む→戻る)",Color3.fromRGB(255,100,180))
-	else
-		F.setStatus("Bypass Wall OFF",Color3.fromRGB(180,180,190))
 	end
 end
 
@@ -2380,11 +2453,20 @@ if UI.autoReturnBtn then
 		end)
 	end)
 end
-if UI.bypassWallBtn then
-	UI.bypassWallBtn.MouseButton1Click:Connect(function()
-		pcall(function() F.setBypassWall(not S.bypassWallEnabled) end)
+
+-- ★ Auto Steal All ボタン(Movement パネル)
+if UI.autoStealAllBtn then
+	UI.autoStealAllBtn.MouseButton1Click:Connect(function()
+		pcall(function()
+			if S.autoStealAllEnabled or S.autoStealAllActive then
+				F.setAutoStealAll(false)
+			else
+				F.setAutoStealAll(true)
+			end
+		end)
 	end)
 end
+
 if UI.noclipBtn then
 	UI.noclipBtn.MouseButton1Click:Connect(function()
 		pcall(function()
@@ -2437,8 +2519,9 @@ if UI.resetConfigBtn then
 			S.currentMode=CFG.currentMode
 			S.currentSpeed=CFG.currentSpeed
 			S.autoReturnEnabled=CFG.autoReturnEnabled
-			S.bypassWallEnabled=CFG.bypassWallEnabled or false
-			S.bypassInProgress=false
+			S.autoStealAllEnabled=false
+			S.autoStealAllActive=false
+			S.autoStealAllCancelled=true
 			S.noclipEnabled=false
 			S.infiniteJumpEnabled=false
 			S.noGravityEnabled=false
@@ -2621,6 +2704,9 @@ pcall(function()
 		S._wasSurfaceForTool=false
 		S.bypassInProgress=false
 		S.lastValidGroundY=nil
+		-- Auto Steal All: キャンセル(新キャラでは再開しない、ユーザーが再ONで再開)
+		S.autoStealAllEnabled=false
+		S.autoStealAllCancelled=true
 		if S.invisibleHeartbeatConn then S.invisibleHeartbeatConn:Disconnect(); S.invisibleHeartbeatConn=nil end
 		if S.invisibleJumpConn then S.invisibleJumpConn:Disconnect(); S.invisibleJumpConn=nil end
 		F.unloadInvisibleAnimations()
