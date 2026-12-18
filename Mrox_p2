@@ -1,5 +1,5 @@
 -- ============================================================
---  Mrox SABM script Part 2 (Invisible: 深さ15 + うつ伏せ + 正立ゴースト)
+--  Mrox SABM script Part 2 (Invisible: 深さ15 + うつ伏せ + 正立ゴースト + アニメーション同期)
 -- ============================================================
 print("[Mrox P2] start")
 
@@ -128,6 +128,14 @@ local S={
 	invisibleSavedPartProps={},
 	invisibleWasEnabledOnRespawn=false,
 	invisibleFaceYaw=0,
+	-- ★ NEW: アニメーション制御用
+	invisibleWalkTrack=nil,
+	invisibleIdleTrack=nil,
+	invisibleFallTrack=nil,
+	invisibleAnimState="idle",
+	invisibleAnimationsLoaded=false,
+	invisibleAnimateScript=nil,
+	invisibleAnimateScriptWasDisabled=nil,
 }
 
 local CONST={
@@ -1024,7 +1032,7 @@ function F.setNoGravity(enabled)
 end
 
 -- ============================================================
--- ★ Invisible(深さ15 + うつ伏せ + 正立ゴースト)
+-- ★ Invisible(深さ15 + うつ伏せ + 正立ゴースト + アニメーション同期)
 -- ============================================================
 function F.destroyGhost()
 	if S.invisibleGhostFolder then
@@ -1083,8 +1091,6 @@ function F.createGhost()
 			if desc:IsA("BasePart") then cloneOne(desc) end
 		end
 	end
-
-	-- ★ Animator は触らない(アニメーションをゴーストに反映させるため)
 end
 
 function F.hideRealCharacterLocally(char)
@@ -1123,13 +1129,134 @@ function F.restoreRealCharacter(char)
 	S.invisibleSavedPartProps={}
 end
 
+-- ★ NEW: アニメーション制御
+function F.findAnimation(animate, ...)
+	for _, name in ipairs({...}) do
+		local folder = animate:FindFirstChild(name)
+		if folder then
+			local anim = folder:FindFirstChildWhichIsA("Animation")
+			if anim then return anim end
+		end
+	end
+	return nil
+end
+
+function F.loadInvisibleAnimations(char)
+	F.unloadInvisibleAnimations()
+	local humanoid = char:FindFirstChildOfClass("Humanoid")
+	if not humanoid then return end
+	local animator = humanoid:FindFirstChildOfClass("Animator")
+	if not animator then return end
+	local animate = char:FindFirstChild("Animate")
+	if not animate then return end
+
+	-- 現在再生中の全アニメを停止
+	pcall(function()
+		for _, track in ipairs(animator:GetPlayingAnimationTracks()) do
+			track:Stop(0)
+		end
+	end)
+
+	-- Animateスクリプトを無効化
+	if animate:IsA("BaseScript") then
+		pcall(function()
+			S.invisibleAnimateScript = animate
+			S.invisibleAnimateScriptWasDisabled = animate.Disabled
+			animate.Disabled = true
+		end)
+	end
+
+	local walkAnim = F.findAnimation(animate, "walk", "run")
+	local idleAnim = F.findAnimation(animate, "idle")
+	local fallAnim = F.findAnimation(animate, "fall", "jump")
+
+	if walkAnim then
+		local ok, track = pcall(function() return animator:LoadAnimation(walkAnim) end)
+		if ok and track then
+			track.Priority = Enum.AnimationPriority.Movement
+			track.Looped = true
+			S.invisibleWalkTrack = track
+		end
+	end
+	if idleAnim then
+		local ok, track = pcall(function() return animator:LoadAnimation(idleAnim) end)
+		if ok and track then
+			track.Priority = Enum.AnimationPriority.Idle
+			track.Looped = true
+			S.invisibleIdleTrack = track
+		end
+	end
+	if fallAnim then
+		local ok, track = pcall(function() return animator:LoadAnimation(fallAnim) end)
+		if ok and track then
+			track.Priority = Enum.AnimationPriority.Movement
+			track.Looped = true
+			S.invisibleFallTrack = track
+		end
+	end
+
+	S.invisibleAnimationsLoaded = true
+	S.invisibleAnimState = "idle"
+end
+
+function F.unloadInvisibleAnimations()
+	if S.invisibleWalkTrack then
+		pcall(function() S.invisibleWalkTrack:Stop(0); S.invisibleWalkTrack:Destroy() end)
+		S.invisibleWalkTrack = nil
+	end
+	if S.invisibleIdleTrack then
+		pcall(function() S.invisibleIdleTrack:Stop(0); S.invisibleIdleTrack:Destroy() end)
+		S.invisibleIdleTrack = nil
+	end
+	if S.invisibleFallTrack then
+		pcall(function() S.invisibleFallTrack:Stop(0); S.invisibleFallTrack:Destroy() end)
+		S.invisibleFallTrack = nil
+	end
+	if S.invisibleAnimateScript then
+		pcall(function() S.invisibleAnimateScript.Disabled = S.invisibleAnimateScriptWasDisabled or false end)
+		S.invisibleAnimateScript = nil
+		S.invisibleAnimateScriptWasDisabled = nil
+	end
+	S.invisibleAnimationsLoaded = false
+	S.invisibleAnimState = "idle"
+end
+
+function F.updateInvisibleAnimations(isMoving, isInAir)
+	if not S.invisibleAnimationsLoaded then return end
+	local newState
+	if isInAir then
+		newState = "air"
+	elseif isMoving then
+		newState = "walk"
+	else
+		newState = "idle"
+	end
+	if newState == S.invisibleAnimState then return end
+	-- 前のアニメを停止
+	if S.invisibleAnimState == "walk" and S.invisibleWalkTrack then
+		pcall(function() S.invisibleWalkTrack:Stop(0.1) end)
+	elseif S.invisibleAnimState == "idle" and S.invisibleIdleTrack then
+		pcall(function() S.invisibleIdleTrack:Stop(0.1) end)
+	elseif S.invisibleAnimState == "air" and S.invisibleFallTrack then
+		pcall(function() S.invisibleFallTrack:Stop(0.1) end)
+	end
+	-- 新しいアニメを再生
+	S.invisibleAnimState = newState
+	if newState == "air" and S.invisibleFallTrack then
+		pcall(function() S.invisibleFallTrack:Play(0.1) end)
+	elseif newState == "walk" and S.invisibleWalkTrack then
+		pcall(function() S.invisibleWalkTrack:Play(0.1) end)
+	elseif newState == "idle" and S.invisibleIdleTrack then
+		pcall(function() S.invisibleIdleTrack:Play(0.1) end)
+	end
+end
+
 function F.makeFaceDownCFrame(pos: Vector3, yaw: number): CFrame
 	local yawCF = CFrame.new(pos) * CFrame.Angles(0, yaw, 0)
 	local pitch = CFrame.Angles(math.rad(-90), 0, 0)
 	return yawCF * pitch
 end
 
--- ★ 正立ゴースト更新: ルートのローカル座標系での相対オフセットを使う
 function F.updateGhostFromReal()
 	local virtualPos=S.invisibleVirtualPos
 	if not virtualPos then return end
@@ -1203,6 +1330,11 @@ function F.startInvisibleLoop()
 
 		-- ★ ゴースト更新(正立)
 		F.updateGhostFromReal()
+
+		-- ★ NEW: アニメーション同期（歩行・アイドル・空中）
+		local isMoving = moveDir.Magnitude > 0.01
+		local isInAir = S.invisibleVirtualVelY ~= 0
+		F.updateInvisibleAnimations(isMoving, isInAir)
 	end)
 end
 
@@ -1236,6 +1368,8 @@ function F.setInvisible(enabled)
 
 		F.createGhost()
 		F.hideRealCharacterLocally(char)
+		-- ★ NEW: アニメーション読み込み
+		F.loadInvisibleAnimations(char)
 
 		S.invisibleJumpConn=UserInputService.JumpRequest:Connect(function()
 			if not S.invisibleEnabled then return end
@@ -1259,6 +1393,8 @@ function F.setInvisible(enabled)
 				F.restoreStates(humanoid)
 			end
 		end
+		-- ★ NEW: アニメーション解放
+		F.unloadInvisibleAnimations()
 		F.destroyGhost()
 		S.invisibleVirtualPos=nil
 		S.invisibleVirtualVelY=0
@@ -2118,6 +2254,8 @@ if UI.resetConfigBtn then
 			if S.invisibleJumpConn then S.invisibleJumpConn:Disconnect();S.invisibleJumpConn=nil end
 			if S.autoGrabConn then S.autoGrabConn:Disconnect();S.autoGrabConn=nil end
 			if S.unwalkConn then S.unwalkConn:Disconnect();S.unwalkConn=nil end
+			-- ★ NEW: アニメーション解放
+			F.unloadInvisibleAnimations()
 			F.destroyGhost()
 			if player.Character then
 				F.restoreRealCharacter(player.Character)
@@ -2279,6 +2417,8 @@ pcall(function()
 		S.invisibleVirtualVelY=0
 		if S.invisibleHeartbeatConn then S.invisibleHeartbeatConn:Disconnect();S.invisibleHeartbeatConn=nil end
 		if S.invisibleJumpConn then S.invisibleJumpConn:Disconnect();S.invisibleJumpConn=nil end
+		-- ★ NEW: アニメーション解放
+		F.unloadInvisibleAnimations()
 		F.destroyGhost()
 		S.invisibleSavedPartProps={}
 		if S.noGravityEnabled then
