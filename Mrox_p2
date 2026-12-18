@@ -672,7 +672,7 @@ function F.buildPath(startPos,endPos):{Vector3}
 		local blocked,hit=F.isBlocked(prevPos,samplePos)
 		if blocked and hit then
 			local hitPos=hit.Position
-			if hit.Normal.Y<-0.5 then prevPos=samplePos; goto continue end
+			if hit.Normal.Y<-0.5 then prevPos=samplePos; continue end
 			local params=F.makeRayParams()
 			local clearance=CONST.AVOID_CLEARANCE
 			local testHeight=clearance
