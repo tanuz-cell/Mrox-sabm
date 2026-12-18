@@ -100,6 +100,7 @@ local S={
 	surfaceForTool=false,
 	_wasSurfaceForTool=false,
 	toolHookConn=nil,
+	toolHookPlayerConn=nil,
 	-- WalkSpeed
 	walkSpeedConn=nil,
 	-- キャッシュ
@@ -331,7 +332,7 @@ function F.setupDrag(frame,handle,getTargetFrame)
 end
 
 -- ============================================================
--- Optimizer（元と同じ）
+-- Optimizer
 -- ============================================================
 local WHITE=Color3.new(1,1,1)
 function F.optSet(f,inst,prop,val)
@@ -668,7 +669,6 @@ function F.resolveTargetPosition(targetPos):Vector3
 	return targetPos
 end
 
--- 地面スナップ（フォールバック付き）
 function F.resolveVirtualGround(pos):number
 	local params=F.makeRayParams()
 	local origin=Vector3.new(pos.X,pos.Y,pos.Z)
@@ -981,7 +981,6 @@ function F.restoreRealCharacter(char)
 	S.invisibleSavedPartProps={}
 end
 
--- ゴースト表示/非表示
 function F.setGhostVisible(visible)
 	if not S.invisibleGhostFolder then return end
 	if visible then
@@ -995,7 +994,6 @@ function F.setGhostVisible(visible)
 	end
 end
 
--- キャラ地表表示/非表示 (Toolモード用)
 function F.setCharacterSurfaceVisible(char, visible)
 	if not char then return end
 	for _,desc in ipairs(char:GetDescendants()) do
@@ -1139,7 +1137,6 @@ function F.updateGhostFromReal()
 	end
 end
 
--- ★ 移動処理(共通) - 壁は向かい合う壁のみブロック
 function F.updateInvisibleMovement(humanoid, dt)
 	local moveDir=humanoid.MoveDirection
 	local walkSpeed=S.currentWalkSpeed
@@ -1154,7 +1151,6 @@ function F.updateInvisibleMovement(humanoid, dt)
 			local hit=workspace:Raycast(S.invisibleVirtualPos, horiz*(moveDist+CONST.WALL_BUFFER), params)
 			local blocked = false
 			if hit and hit.Instance and hit.Instance:IsA("BasePart") and hit.Instance.CanCollide then
-				-- 向かい合う壁のみブロック
 				if hit.Normal:Dot(horiz) < CONST.WALL_FACING_DOT then
 					blocked = true
 				end
@@ -1170,16 +1166,13 @@ function F.updateInvisibleMovement(humanoid, dt)
 			S.invisibleFaceYaw = math.atan2(-horiz.X, -horiz.Z)
 		end
 	end
-	-- 重力
 	S.invisibleVirtualVelY = S.invisibleVirtualVelY - 196.2*dt
 	S.invisibleVirtualPos = S.invisibleVirtualPos + Vector3.new(0, S.invisibleVirtualVelY*dt, 0)
-	-- 地面スナップ
 	local groundY = F.resolveVirtualGround(S.invisibleVirtualPos)
 	if S.invisibleVirtualPos.Y <= groundY then
 		S.invisibleVirtualPos = Vector3.new(S.invisibleVirtualPos.X, groundY, S.invisibleVirtualPos.Z)
 		S.invisibleVirtualVelY = 0
 	end
-	-- 落下防止
 	if S.invisibleVirtualPos.Y < CONST.VIRTUAL_MIN_Y then
 		S.invisibleVirtualPos = Vector3.new(S.invisibleVirtualPos.X, CONST.VIRTUAL_MIN_Y, S.invisibleVirtualPos.Z)
 		S.invisibleVirtualVelY = 0
@@ -1197,7 +1190,6 @@ function F.startInvisibleLoop()
 		local root=char:FindFirstChild("HumanoidRootPart")
 		if not humanoid or not root then return end
 
-		-- Suspend(プロンプト発火中)
 		if S.invisibleSuspend then
 			if S.invisibleSurfacePos then
 				root.CFrame=CFrame.new(S.invisibleSurfacePos) * CFrame.Angles(0, S.invisibleFaceYaw or 0, 0)
@@ -1210,7 +1202,6 @@ function F.startInvisibleLoop()
 			return
 		end
 
-		-- テレポート中はスキップ
 		if S.isTeleporting then return end
 
 		if not S.invisibleVirtualPos then
@@ -1220,7 +1211,6 @@ function F.startInvisibleLoop()
 
 		local isMoving = F.updateInvisibleMovement(humanoid, dt)
 
-		-- Tool モード: キャラを地表に出す
 		if S.surfaceForTool then
 			root.CFrame = CFrame.new(S.invisibleVirtualPos) * CFrame.Angles(0, S.invisibleFaceYaw or 0, 0)
 			root.AssemblyLinearVelocity = Vector3.zero
@@ -1243,7 +1233,6 @@ function F.startInvisibleLoop()
 			end
 		end
 
-		-- 通常: キャラ地下、ゴースト地表
 		local realPos = S.invisibleVirtualPos - Vector3.new(0, S.invisibleDepth, 0)
 		root.CFrame = CFrame.new(realPos) * CFrame.Angles(0, S.invisibleFaceYaw or 0, 0)
 		root.AssemblyLinearVelocity = Vector3.zero
@@ -1285,7 +1274,6 @@ function F.setInvisible(enabled)
 		local look=root.CFrame.LookVector
 		S.invisibleFaceYaw=math.atan2(-look.X, -look.Z)
 
-		-- MaxHealth保護
 		S.invisibleSavedMaxHealth=humanoid.MaxHealth
 		pcall(function()
 			humanoid.MaxHealth=1e9
@@ -1296,7 +1284,6 @@ function F.setInvisible(enabled)
 		F.hideRealCharacterLocally(char)
 		F.loadInvisibleAnimations(char)
 
-		-- 装備中のTool確認
 		local equippedTool = char:FindFirstChildOfClass("Tool")
 		S.surfaceForTool = (equippedTool ~= nil)
 		S._wasSurfaceForTool = false
@@ -1347,7 +1334,7 @@ function F.setInvisible(enabled)
 end
 
 -- ============================================================
--- Tool フック（装備中はキャラを地表に出す）
+-- Tool フック（★ Backpack安全アクセス）
 -- ============================================================
 function F.hookTool(tool)
 	if not tool or not tool:IsA("Tool") then return end
@@ -1366,27 +1353,71 @@ function F.hookTool(tool)
 end
 
 function F.setupToolHook()
-	if S.toolHookConn then S.toolHookConn:Disconnect(); S.toolHookConn=nil end
-	if player.Backpack then
-		for _, tool in ipairs(player.Backpack:GetChildren()) do
-			F.hookTool(tool)
-		end
-		S.toolHookConn=player.Backpack.ChildAdded:Connect(F.hookTool)
+	if S.toolHookConn then
+		pcall(function() S.toolHookConn:Disconnect() end)
+		S.toolHookConn=nil
 	end
+	if S.toolHookPlayerConn then
+		pcall(function() S.toolHookPlayerConn:Disconnect() end)
+		S.toolHookPlayerConn=nil
+	end
+
+	local function hookBackpack(backpack)
+		if not backpack then return end
+		pcall(function()
+			for _, tool in ipairs(backpack:GetChildren()) do
+				if tool:IsA("Tool") then F.hookTool(tool) end
+			end
+		end)
+		if S.toolHookConn then pcall(function() S.toolHookConn:Disconnect() end) end
+		local ok, conn = pcall(function() return backpack.ChildAdded:Connect(F.hookTool) end)
+		if ok then S.toolHookConn = conn end
+	end
+
+	-- 既存のBackpack（FindFirstChildで安全に）
+	local backpack = player:FindFirstChild("Backpack")
+	if backpack then
+		hookBackpack(backpack)
+	end
+
+	-- 後から来る Backpack を監視
+	local ok2, pconn = pcall(function()
+		return player.ChildAdded:Connect(function(child)
+			if child.Name == "Backpack" then
+				task.wait(0.05)
+				hookBackpack(child)
+			end
+		end)
+	end)
+	if ok2 then S.toolHookPlayerConn = pconn end
+
+	-- キャラクター側のTool
 	local function hookCharacter(char)
-		for _, child in ipairs(char:GetChildren()) do
-			if child:IsA("Tool") then F.hookTool(child) end
-		end
-		char.ChildAdded:Connect(function(child)
-			if child:IsA("Tool") then F.hookTool(child) end
+		if not char then return end
+		pcall(function()
+			for _, child in ipairs(char:GetChildren()) do
+				if child:IsA("Tool") then F.hookTool(child) end
+			end
+		end)
+		pcall(function()
+			char.ChildAdded:Connect(function(child)
+				if child:IsA("Tool") then F.hookTool(child) end
+			end)
 		end)
 	end
-	if player.Character then
-		hookCharacter(player.Character)
+
+	local existingChar=player.Character
+	if existingChar then
+		hookCharacter(existingChar)
 	end
-	player.CharacterAdded:Connect(function(char)
-		task.wait(0.5)
-		hookCharacter(char)
+	pcall(function()
+		player.CharacterAdded:Connect(function(char)
+			task.wait(0.5)
+			hookCharacter(char)
+			-- Backpack 再作成時にもフック
+			local bp = player:FindFirstChild("Backpack")
+			if bp then hookBackpack(bp) end
+		end)
 	end)
 end
 
@@ -1431,7 +1462,6 @@ function F.isStealPrompt(prompt):boolean
 	return false
 end
 
--- ★ fireproximityprompt キャッシュ検出
 function F.getFirePromptFn()
 	if S._firePromptChecked then return S._firePromptFn end
 	S._firePromptChecked=true
