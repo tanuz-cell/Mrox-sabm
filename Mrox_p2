@@ -74,7 +74,6 @@ local S={
 	optParked={texture={},animation={},effects={},motion={},everything={}},
 	optAnimators={}, optAnimConn=nil, optDescConn=nil, optLightingConn=nil,
 	optTerrainColors=nil, optSavedQuality=nil,
-	-- ★ Invisible
 	invisibleDepth=15,
 	invisibleVirtualPos=nil,
 	invisibleVirtualVelY=0,
@@ -85,7 +84,6 @@ local S={
 	invisibleSavedPartProps={},
 	invisibleWasEnabledOnRespawn=false,
 	invisibleFaceYaw=0,
-	-- ★ アニメーション制御
 	invisibleWalkTrack=nil,
 	invisibleIdleTrack=nil,
 	invisibleFallTrack=nil,
@@ -93,10 +91,8 @@ local S={
 	invisibleAnimationsLoaded=false,
 	invisibleAnimateScript=nil,
 	invisibleAnimateScriptWasDisabled=nil,
-	-- ★ 一時停止(プロンプト発火用)
 	invisibleSuspend=false,
 	invisibleSurfacePos=nil,
-	-- ★ WalkSpeed同期用
 	invisibleSavedWalkSpeed=nil,
 }
 
@@ -119,9 +115,6 @@ local CONST={
 
 local F={}
 
--- ============================================================
--- 設定
--- ============================================================
 function F.getConfigPath():string
 	return ("MroxSABM_config_%d.json"):format(player.UserId)
 end
@@ -175,9 +168,6 @@ function F.setStatus(text,color)
 	end
 end
 
--- ============================================================
--- スライダー
--- ============================================================
 function F.speedToFraction(s):number return math.clamp((s-SPEED_MIN)/(SPEED_MAX-SPEED_MIN),0,1) end
 function F.fractionToSpeed(f):number return math.floor(SPEED_MIN+f*(SPEED_MAX-SPEED_MIN)+0.5) end
 function F.updateTweenSliderUI(speed)
@@ -248,9 +238,6 @@ function F.refreshToggles()
 	F.updateOptimizerButton()
 end
 
--- ============================================================
--- 入力ヘルパー
--- ============================================================
 function F.inputVec(input):Vector2
 	if input.UserInputType==Enum.UserInputType.Touch then
 		return Vector2.new(input.Position.X,input.Position.Y)
@@ -265,9 +252,6 @@ function F.isMoveInput(input):boolean
 	return input.UserInputType==Enum.UserInputType.MouseMovement or input.UserInputType==Enum.UserInputType.Touch
 end
 
--- ============================================================
--- ドラッグ
--- ============================================================
 function F.setupDrag(frame,handle,getTargetFrame)
 	if not handle or not getTargetFrame then return end
 	local dragging=false
@@ -300,9 +284,6 @@ function F.setupDrag(frame,handle,getTargetFrame)
 	end)
 end
 
--- ============================================================
--- Optimizer
--- ============================================================
 local WHITE=Color3.new(1,1,1)
 function F.optSet(f,inst,prop,val)
 	pcall(function()
@@ -518,9 +499,6 @@ function F.setOptimizerLevel(level)
 end
 function F.cycleOptimizer() F.setOptimizerLevel((S.optimizerLevel+1)%3) end
 
--- ============================================================
--- UnWalk
--- ============================================================
 function F.applyUnWalkNow()
 	local char=player.Character
 	if not char then return end
@@ -604,9 +582,6 @@ function F.setUnWalk(enabled)
 	end
 end
 
--- ============================================================
--- 位置バリデーション + レイ
--- ============================================================
 function F.isFinite(n):boolean return n==n and n~=math.huge and n~=-math.huge end
 function F.isValidPosition(pos):boolean
 	if not(F.isFinite(pos.X) and F.isFinite(pos.Y) and F.isFinite(pos.Z)) then return false end
@@ -615,7 +590,6 @@ function F.isValidPosition(pos):boolean
 		and pos.Z>=CONST.SAFE_BOUNDS.min.Z and pos.Z<=CONST.SAFE_BOUNDS.max.Z
 end
 
--- ★ 全プレイヤーキャラをレイから除外
 function F.makeRayParams():RaycastParams
 	local params=RaycastParams.new()
 	params.FilterType=Enum.RaycastFilterType.Exclude
@@ -639,7 +613,6 @@ function F.resolveTargetPosition(targetPos):Vector3
 	return targetPos
 end
 
--- ★ 床面(normal.Y>0.5)のみスナップ
 function F.resolveVirtualGround(pos):number
 	local params=F.makeRayParams()
 	local origin=Vector3.new(pos.X,pos.Y+5,pos.Z)
@@ -658,7 +631,7 @@ function F.isBlocked(from,to):(boolean,RaycastResult?)
 	return result~=nil,result
 end
 
--- ★ Luau標準の continue を使用(gotoは使わない)
+-- ★ goto/::continue:: を一切使わない安全な buildPath
 function F.buildPath(startPos,endPos):{Vector3}
 	local points={startPos}
 	local totalDist=(endPos-startPos).Magnitude
@@ -670,26 +643,29 @@ function F.buildPath(startPos,endPos):{Vector3}
 		local t=i/steps
 		local samplePos=startPos:Lerp(endPos,t)
 		local blocked,hit=F.isBlocked(prevPos,samplePos)
+		local skip=false
 		if blocked and hit then
 			local hitPos=hit.Position
 			if hit.Normal.Y<-0.5 then
 				prevPos=samplePos
-				continue
+				skip=true
 			end
-			local params=F.makeRayParams()
-			local clearance=CONST.AVOID_CLEARANCE
-			local testHeight=clearance
-			local upHit=workspace:Raycast(hitPos+Vector3.new(0,1,0),Vector3.new(0,CONST.AVOID_MAX_HEIGHT,0),params)
-			if upHit then testHeight=(upHit.Position.Y-hitPos.Y)+clearance end
-			testHeight=math.clamp(testHeight,clearance,CONST.AVOID_MAX_HEIGHT)
-			local approach=(prevPos-samplePos).Unit*CONST.AVOID_RAY_BACK
-			local beforeHit=Vector3.new(hitPos.X,hitPos.Y,hitPos.Z)+approach
-			local overTop=beforeHit+Vector3.new(0,testHeight,0)
-			local pastTop=Vector3.new(samplePos.X,overTop.Y,samplePos.Z)
-			table.insert(points,Vector3.new(beforeHit.X,prevPos.Y,beforeHit.Z))
-			table.insert(points,overTop)
-			table.insert(points,pastTop)
-			prevPos=pastTop
+			if not skip then
+				local params=F.makeRayParams()
+				local clearance=CONST.AVOID_CLEARANCE
+				local testHeight=clearance
+				local upHit=workspace:Raycast(hitPos+Vector3.new(0,1,0),Vector3.new(0,CONST.AVOID_MAX_HEIGHT,0),params)
+				if upHit then testHeight=(upHit.Position.Y-hitPos.Y)+clearance end
+				testHeight=math.clamp(testHeight,clearance,CONST.AVOID_MAX_HEIGHT)
+				local approach=(prevPos-samplePos).Unit*CONST.AVOID_RAY_BACK
+				local beforeHit=Vector3.new(hitPos.X,hitPos.Y,hitPos.Z)+approach
+				local overTop=beforeHit+Vector3.new(0,testHeight,0)
+				local pastTop=Vector3.new(samplePos.X,overTop.Y,samplePos.Z)
+				table.insert(points,Vector3.new(beforeHit.X,prevPos.Y,beforeHit.Z))
+				table.insert(points,overTop)
+				table.insert(points,pastTop)
+				prevPos=pastTop
+			end
 		else
 			prevPos=samplePos
 		end
@@ -715,9 +691,6 @@ function F.restoreStates(h)
 	end)
 end
 
--- ============================================================
--- WalkSpeed / Noclip / InfJump / NoGravity
--- ============================================================
 function F.applyWalkSpeedNow()
 	local char=player.Character
 	if not char then return end
@@ -860,9 +833,6 @@ function F.setNoGravity(enabled)
 	end
 end
 
--- ============================================================
--- ★ Invisible(正立・深さ15・アニメ同期)
--- ============================================================
 function F.destroyGhost()
 	if S.invisibleGhostFolder then
 		pcall(function() S.invisibleGhostFolder:Destroy() end)
@@ -951,7 +921,6 @@ function F.restoreRealCharacter(char)
 	S.invisibleSavedPartProps={}
 end
 
--- ★ アニメーション制御
 function F.findAnimation(animate, ...)
 	for _, name in ipairs({...}) do
 		local folder=animate:FindFirstChild(name)
@@ -1088,7 +1057,6 @@ function F.startInvisibleLoop()
 		local root=char:FindFirstChild("HumanoidRootPart")
 		if not humanoid or not root then return end
 
-		-- ★ 一時停止(プロンプト発火中)
 		if S.invisibleSuspend then
 			if S.invisibleSurfacePos then
 				root.CFrame=CFrame.new(S.invisibleSurfacePos) * CFrame.Angles(0, S.invisibleFaceYaw, 0)
@@ -1134,7 +1102,6 @@ function F.startInvisibleLoop()
 			end
 		end
 
-		-- ★ 実体は正立・地下
 		local realPos=S.invisibleVirtualPos-Vector3.new(0,S.invisibleDepth,0)
 		root.CFrame=CFrame.new(realPos) * CFrame.Angles(0, S.invisibleFaceYaw, 0)
 		root.AssemblyLinearVelocity=Vector3.zero
@@ -1145,7 +1112,6 @@ function F.startInvisibleLoop()
 
 		humanoid.CameraOffset=Vector3.new(0, S.invisibleDepth, 0)
 
-		-- ★ WalkSpeed同期
 		if humanoid.WalkSpeed~=S.currentWalkSpeed then
 			humanoid.WalkSpeed=S.currentWalkSpeed
 		end
@@ -1218,9 +1184,6 @@ function F.setInvisible(enabled)
 	end
 end
 
--- ============================================================
--- Auto Grab(実効位置: Invisible中は仮想位置)
--- ============================================================
 function F.getEffectivePosition()
 	if S.invisibleEnabled and S.invisibleVirtualPos then
 		return S.invisibleVirtualPos
@@ -1284,7 +1247,6 @@ function F.triggerPrompt(prompt)
 	end)
 end
 
--- ★ プロンプト発火(Invisible中用: 一時的に地表へ移動)
 function F.triggerPromptAtPosition(prompt, surfacePos)
 	if not prompt then return end
 	if not S.invisibleEnabled then
@@ -1555,9 +1517,6 @@ function F.refreshTargetList()
 	end
 end
 
--- ============================================================
--- テレポート本体
--- ============================================================
 function F.cancelActive()
 	if S.activeConn then S.activeConn:Disconnect(); S.activeConn=nil end
 	S.isTeleporting=false
@@ -1874,9 +1833,6 @@ function F.instantReset()
 	pcall(function() humanoid.Health=0 end)
 end
 
--- ============================================================
--- リスポーンTP位置保存
--- ============================================================
 function F.saveRespawnTPPosition(char)
 	if S.respawnTPLocked then return end
 	task.spawn(function()
@@ -1931,9 +1887,6 @@ function F.initialRespawnOnce()
 	pcall(function() humanoid.Health=0 end)
 end
 
--- ============================================================
--- UI初期化
--- ============================================================
 F.refreshToggles()
 F.updateModeButtons()
 F.updateGrabModeButtons()
@@ -2135,7 +2088,6 @@ end
 
 print("[Mrox P2] button connections done")
 
--- スライダー
 if UI.tweenSlider then
 	local tweenDragging=false
 	local function updateTweenFromX(absX)
@@ -2209,7 +2161,6 @@ if UI.grabRadiusSlider then
 	end)
 end
 
--- キャラクター出現時
 pcall(function()
 	player.CharacterAdded:Connect(function(char)
 		local wasInvisible=S.invisibleEnabled
@@ -2253,7 +2204,6 @@ pcall(function()
 	end
 end)
 
--- 起動時復元
 pcall(function()
 	if S.noclipEnabled then task.spawn(function() task.wait(1); F.setNoclip(true) end) end
 	if S.infiniteJumpEnabled then task.spawn(function() task.wait(1); F.setInfiniteJump(true) end) end
