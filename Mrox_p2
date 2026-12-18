@@ -1,5 +1,5 @@
 -- ============================================================
---  Mrox SABM script Part 2 (Invisible: 深さ15 + 正立 + アニメ同期 + 確実Steal)
+--  Mrox SABM script Part 2 (Invisible: 深さ15 + 正立 + アニメ同期 + 壁判定 + 盗み対応)
 -- ============================================================
 print("[Mrox P2] start")
 
@@ -94,6 +94,8 @@ local S={
 	invisibleSuspend=false,
 	invisibleSurfacePos=nil,
 	invisibleSavedWalkSpeed=nil,
+	invisibleSavedMaxHealth=nil,
+	walkSpeedConn=nil,  -- ★ 常時WalkSpeedループ用
 }
 
 local CONST={
@@ -110,11 +112,17 @@ local CONST={
 	INVISIBLE_DEPTH=15,
 	FALLBACK_HOLD_DURATION=0.35,
 	SURFACE_TRIGGER_HOLD=0.05,
-	GROUND_SNAP_MAX_DIFF=50,
+	SURFACE_REPLICATION_WAIT=0.15,  -- ★ 追加: レプリケーション待ち時間
+	GROUND_SNAP_MAX_DIFF=5,         -- ★ 変更: 5 studs に制限（2階誤スナップ防止）
+	WALL_BUFFER=1.0,                -- ★ 追加: 壁から停止する距離
+	VIRTUAL_MIN_Y=-200,             -- ★ 追加: 落下防止クランプ
 }
 
 local F={}
 
+-- ============================================================
+-- 設定
+-- ============================================================
 function F.getConfigPath():string
 	return ("MroxSABM_config_%d.json"):format(player.UserId)
 end
@@ -238,6 +246,34 @@ function F.refreshToggles()
 	F.updateOptimizerButton()
 end
 
+-- ============================================================
+-- ★ WalkSpeed 常時適用ループ（NEW）
+-- ============================================================
+function F.startWalkSpeedLoop()
+	if S.walkSpeedConn then S.walkSpeedConn:Disconnect(); S.walkSpeedConn=nil end
+	S.walkSpeedConn=RunService.Stepped:Connect(function()
+		local char=player.Character
+		if not char then return end
+		local humanoid=char:FindFirstChildOfClass("Humanoid")
+		if not humanoid then return end
+		if S.noGravityEnabled then return end
+		-- ★ Invisible中でも適用（旧コードのinvisibleEnabledスキップを削除）
+		if humanoid.WalkSpeed~=S.currentWalkSpeed then
+			humanoid.WalkSpeed=S.currentWalkSpeed
+		end
+	end)
+end
+
+function F.applyWalkSpeedNow()
+	local char=player.Character
+	if not char then return end
+	local humanoid=char:FindFirstChildOfClass("Humanoid")
+	if humanoid then humanoid.WalkSpeed=S.currentWalkSpeed end
+end
+
+-- ============================================================
+-- 入力ヘルパー
+-- ============================================================
 function F.inputVec(input):Vector2
 	if input.UserInputType==Enum.UserInputType.Touch then
 		return Vector2.new(input.Position.X,input.Position.Y)
@@ -284,6 +320,9 @@ function F.setupDrag(frame,handle,getTargetFrame)
 	end)
 end
 
+-- ============================================================
+-- Optimizer（元コードと同一）
+-- ============================================================
 local WHITE=Color3.new(1,1,1)
 function F.optSet(f,inst,prop,val)
 	pcall(function()
@@ -499,6 +538,9 @@ function F.setOptimizerLevel(level)
 end
 function F.cycleOptimizer() F.setOptimizerLevel((S.optimizerLevel+1)%3) end
 
+-- ============================================================
+-- UnWalk
+-- ============================================================
 function F.applyUnWalkNow()
 	local char=player.Character
 	if not char then return end
@@ -582,6 +624,9 @@ function F.setUnWalk(enabled)
 	end
 end
 
+-- ============================================================
+-- 位置バリデーション + レイ
+-- ============================================================
 function F.isFinite(n):boolean return n==n and n~=math.huge and n~=-math.huge end
 function F.isValidPosition(pos):boolean
 	if not(F.isFinite(pos.X) and F.isFinite(pos.Y) and F.isFinite(pos.Z)) then return false end
@@ -613,12 +658,17 @@ function F.resolveTargetPosition(targetPos):Vector3
 	return targetPos
 end
 
+-- ★ 修正: 起点を pos.Y（+5を廃止）、上方向スナップを GROUND_SNAP_MAX_DIFF=5 に制限
 function F.resolveVirtualGround(pos):number
 	local params=F.makeRayParams()
-	local origin=Vector3.new(pos.X,pos.Y+5,pos.Z)
-	local result=workspace:Raycast(origin,Vector3.new(0,-100,0),params)
+	local origin=Vector3.new(pos.X,pos.Y,pos.Z)
+	local result=workspace:Raycast(origin,Vector3.new(0,-50,0),params)
 	if result and result.Normal.Y>0.5 then
-		return result.Position.Y+CONST.GROUND_OFFSET
+		local groundY=result.Position.Y+CONST.GROUND_OFFSET
+		-- ★ 上方向スナップは最大 GROUND_SNAP_MAX_DIFF(5) まで
+		if groundY <= pos.Y + CONST.GROUND_SNAP_MAX_DIFF then
+			return groundY
+		end
 	end
 	return pos.Y
 end
@@ -631,7 +681,6 @@ function F.isBlocked(from,to):(boolean,RaycastResult?)
 	return result~=nil,result
 end
 
--- ★ goto/::continue:: を一切使わない安全な buildPath
 function F.buildPath(startPos,endPos):{Vector3}
 	local points={startPos}
 	local totalDist=(endPos-startPos).Magnitude
@@ -691,12 +740,9 @@ function F.restoreStates(h)
 	end)
 end
 
-function F.applyWalkSpeedNow()
-	local char=player.Character
-	if not char then return end
-	local humanoid=char:FindFirstChildOfClass("Humanoid")
-	if humanoid then humanoid.WalkSpeed=S.currentWalkSpeed end
-end
+-- ============================================================
+-- Noclip / InfJump / NoGravity
+-- ============================================================
 function F.setNoclip(enabled)
 	S.noclipEnabled=enabled
 	F.refreshToggles()
@@ -833,6 +879,9 @@ function F.setNoGravity(enabled)
 	end
 end
 
+-- ============================================================
+-- Invisible(正立・深さ15・アニメ同期・壁判定)
+-- ============================================================
 function F.destroyGhost()
 	if S.invisibleGhostFolder then
 		pcall(function() S.invisibleGhostFolder:Destroy() end)
@@ -1057,9 +1106,10 @@ function F.startInvisibleLoop()
 		local root=char:FindFirstChild("HumanoidRootPart")
 		if not humanoid or not root then return end
 
+		-- ★ 一時停止(プロンプト発火中)
 		if S.invisibleSuspend then
 			if S.invisibleSurfacePos then
-				root.CFrame=CFrame.new(S.invisibleSurfacePos) * CFrame.Angles(0, S.invisibleFaceYaw, 0)
+				root.CFrame=CFrame.new(S.invisibleSurfacePos) * CFrame.Angles(0, S.invisibleFaceYaw or 0, 0)
 				root.AssemblyLinearVelocity=Vector3.zero
 				root.AssemblyAngularVelocity=Vector3.zero
 				humanoid.CameraOffset=Vector3.zero
@@ -1078,32 +1128,50 @@ function F.startInvisibleLoop()
 			S.invisibleVirtualVelY=0
 		end
 
+		-- ★ 水平移動 + 壁判定
 		local moveDir=humanoid.MoveDirection
 		local walkSpeed=S.currentWalkSpeed
 		if moveDir.Magnitude>0 then
 			local horiz=Vector3.new(moveDir.X,0,moveDir.Z)
 			if horiz.Magnitude>0.01 then
 				horiz=horiz.Unit
-				S.invisibleVirtualPos=S.invisibleVirtualPos+horiz*walkSpeed*dt
+				local moveDist=walkSpeed*dt
+				-- ★ 壁チェック: virtualPos から移動方向へレイキャスト
+				local params=F.makeRayParams()
+				local rayOrigin=S.invisibleVirtualPos
+				local rayDir=horiz*(moveDist+CONST.WALL_BUFFER)
+				local hit=workspace:Raycast(rayOrigin,rayDir,params)
+				if hit and hit.Instance and hit.Instance:IsA("BasePart") and hit.Instance.CanCollide then
+					-- ★ 壁ヒット: 手前までしか進めない
+					local allowed=math.max(0,hit.Distance-CONST.WALL_BUFFER)
+					S.invisibleVirtualPos=S.invisibleVirtualPos+horiz*math.min(moveDist,allowed)
+				else
+					S.invisibleVirtualPos=S.invisibleVirtualPos+horiz*moveDist
+				end
 				S.invisibleFaceYaw=math.atan2(-horiz.X, -horiz.Z)
 			end
 		end
 
+		-- 重力
 		local gravity=196.2
 		S.invisibleVirtualVelY=S.invisibleVirtualVelY-gravity*dt
 		S.invisibleVirtualPos=S.invisibleVirtualPos+Vector3.new(0,S.invisibleVirtualVelY*dt,0)
 
+		-- ★ 地面スナップ
 		local groundY=F.resolveVirtualGround(S.invisibleVirtualPos)
 		if S.invisibleVirtualPos.Y<=groundY then
-			local diff=groundY-S.invisibleVirtualPos.Y
-			if diff<CONST.GROUND_SNAP_MAX_DIFF then
-				S.invisibleVirtualPos=Vector3.new(S.invisibleVirtualPos.X,groundY,S.invisibleVirtualPos.Z)
-				S.invisibleVirtualVelY=0
-			end
+			S.invisibleVirtualPos=Vector3.new(S.invisibleVirtualPos.X,groundY,S.invisibleVirtualPos.Z)
+			S.invisibleVirtualVelY=0
+		end
+
+		-- ★ 落下防止クランプ
+		if S.invisibleVirtualPos.Y<CONST.VIRTUAL_MIN_Y then
+			S.invisibleVirtualPos=Vector3.new(S.invisibleVirtualPos.X,CONST.VIRTUAL_MIN_Y,S.invisibleVirtualPos.Z)
+			S.invisibleVirtualVelY=0
 		end
 
 		local realPos=S.invisibleVirtualPos-Vector3.new(0,S.invisibleDepth,0)
-		root.CFrame=CFrame.new(realPos) * CFrame.Angles(0, S.invisibleFaceYaw, 0)
+		root.CFrame=CFrame.new(realPos) * CFrame.Angles(0, S.invisibleFaceYaw or 0, 0)
 		root.AssemblyLinearVelocity=Vector3.zero
 		root.AssemblyAngularVelocity=Vector3.zero
 
@@ -1147,6 +1215,13 @@ function F.setInvisible(enabled)
 		local look=root.CFrame.LookVector
 		S.invisibleFaceYaw=math.atan2(-look.X, -look.Z)
 
+		-- ★ MaxHealth保護
+		S.invisibleSavedMaxHealth=humanoid.MaxHealth
+		pcall(function()
+			humanoid.MaxHealth=1e9
+			humanoid.Health=humanoid.MaxHealth
+		end)
+
 		F.createGhost()
 		F.hideRealCharacterLocally(char)
 		F.loadInvisibleAnimations(char)
@@ -1171,6 +1246,14 @@ function F.setInvisible(enabled)
 			end
 			if humanoid then
 				humanoid.CameraOffset=Vector3.new(0,0,0)
+				-- ★ MaxHealth復元
+				if S.invisibleSavedMaxHealth then
+					pcall(function()
+						humanoid.MaxHealth=S.invisibleSavedMaxHealth
+						if humanoid.Health>humanoid.MaxHealth then humanoid.Health=humanoid.MaxHealth end
+					end)
+					S.invisibleSavedMaxHealth=nil
+				end
 				F.restoreStates(humanoid)
 			end
 		end
@@ -1184,6 +1267,9 @@ function F.setInvisible(enabled)
 	end
 end
 
+-- ============================================================
+-- Auto Grab
+-- ============================================================
 function F.getEffectivePosition()
 	if S.invisibleEnabled and S.invisibleVirtualPos then
 		return S.invisibleVirtualPos
@@ -1247,9 +1333,15 @@ function F.triggerPrompt(prompt)
 	end)
 end
 
+-- ★ triggerPromptAtPosition: レプリケーション待ちを延長 + resolveTargetPositionで地表正規化
 function F.triggerPromptAtPosition(prompt, surfacePos)
-	if not prompt then return end
+	if not prompt or not prompt.Parent then return end
+	if not prompt:IsDescendantOf(workspace) then return end
 	if not S.invisibleEnabled then
+		F.triggerPrompt(prompt)
+		return
+	end
+	if not surfacePos then
 		F.triggerPrompt(prompt)
 		return
 	end
@@ -1257,17 +1349,33 @@ function F.triggerPromptAtPosition(prompt, surfacePos)
 	if not char then F.triggerPrompt(prompt); return end
 	local root=char:FindFirstChild("HumanoidRootPart")
 	if not root then F.triggerPrompt(prompt); return end
-	if not surfacePos then F.triggerPrompt(prompt); return end
+	local humanoid=char:FindFirstChildOfClass("Humanoid")
+
+	-- ★ 地表Y正規化
+	local resolvedSurface=F.resolveTargetPosition(surfacePos)
 
 	S.invisibleSuspend=true
-	S.invisibleSurfacePos=surfacePos + Vector3.new(0,3,0)
-	root.CFrame=CFrame.new(S.invisibleSurfacePos) * CFrame.Angles(0, S.invisibleFaceYaw, 0)
+	S.invisibleSurfacePos=resolvedSurface
+	root.CFrame=CFrame.new(S.invisibleSurfacePos) * CFrame.Angles(0, S.invisibleFaceYaw or 0, 0)
 	root.AssemblyLinearVelocity=Vector3.zero
 	root.AssemblyAngularVelocity=Vector3.zero
+	if humanoid then humanoid.CameraOffset=Vector3.zero end
 
+	-- ★ レプリケーション待ちを延長（Heartbeat1回 → 0.15秒）
 	RunService.Heartbeat:Wait()
+	task.wait(CONST.SURFACE_REPLICATION_WAIT)
 
-	F.triggerPrompt(prompt)
+	-- 生存確認
+	if humanoid and humanoid.Health<=0 then
+		S.invisibleSurfacePos=nil
+		S.invisibleSuspend=false
+		return
+	end
+
+	-- 発火
+	pcall(function()
+		F.triggerPrompt(prompt)
+	end)
 
 	task.wait(CONST.SURFACE_TRIGGER_HOLD)
 
@@ -1517,6 +1625,9 @@ function F.refreshTargetList()
 	end
 end
 
+-- ============================================================
+-- テレポート本体
+-- ============================================================
 function F.cancelActive()
 	if S.activeConn then S.activeConn:Disconnect(); S.activeConn=nil end
 	S.isTeleporting=false
@@ -1887,12 +1998,18 @@ function F.initialRespawnOnce()
 	pcall(function() humanoid.Health=0 end)
 end
 
+-- ============================================================
+-- UI初期化
+-- ============================================================
 F.refreshToggles()
 F.updateModeButtons()
 F.updateGrabModeButtons()
 F.updateTweenSliderUI(S.currentSpeed)
 F.updateWsSliderUI(S.currentWalkSpeed)
 F.updateGrabRadiusUI(S.currentGrabRadius)
+-- ★ 常時WalkSpeedループ起動
+F.startWalkSpeedLoop()
+F.applyWalkSpeedNow()
 if M.switchTab then M.switchTab("Steal") end
 print("[Mrox P2] UI initialized")
 
@@ -2036,7 +2153,14 @@ if UI.resetConfigBtn then
 			if player.Character then
 				F.restoreRealCharacter(player.Character)
 				local h=player.Character:FindFirstChildOfClass("Humanoid")
-				if h then h.CameraOffset=Vector3.new(0,0,0) end
+				if h then
+					h.CameraOffset=Vector3.new(0,0,0)
+					if S.invisibleSavedMaxHealth then
+						h.MaxHealth=S.invisibleSavedMaxHealth
+						if h.Health>h.MaxHealth then h.Health=h.MaxHealth end
+						S.invisibleSavedMaxHealth=nil
+					end
+				end
 			end
 			F.restoreUnWalkNow()
 			F.applyWalkSpeedNow()
@@ -2161,6 +2285,7 @@ if UI.grabRadiusSlider then
 	end)
 end
 
+-- キャラクター出現時（★ リトライ付きリスポーン復帰）
 pcall(function()
 	player.CharacterAdded:Connect(function(char)
 		local wasInvisible=S.invisibleEnabled
@@ -2172,6 +2297,7 @@ pcall(function()
 		S.invisibleVirtualVelY=0
 		S.invisibleSuspend=false
 		S.invisibleSurfacePos=nil
+		S.invisibleSavedMaxHealth=nil
 		if S.invisibleHeartbeatConn then S.invisibleHeartbeatConn:Disconnect(); S.invisibleHeartbeatConn=nil end
 		if S.invisibleJumpConn then S.invisibleJumpConn:Disconnect(); S.invisibleJumpConn=nil end
 		F.unloadInvisibleAnimations()
@@ -2190,12 +2316,22 @@ pcall(function()
 			task.wait(0.1)
 			F.applyUnWalkNow()
 		end
+		-- ★ リトライ付きでInvisible復帰（最大3秒待つ）
 		if wasInvisible then
-			task.wait(0.4)
-			if player.Character==char and S.invisibleEnabled then
-				F.setInvisible(false)
-				F.setInvisible(true)
-			end
+			task.spawn(function()
+				for i=1,10 do
+					task.wait(0.3)
+					if player.Character~=char then return end
+					if not S.invisibleEnabled then return end
+					local root=char:FindFirstChild("HumanoidRootPart")
+					local humanoid=char:FindFirstChildOfClass("Humanoid")
+					if root and humanoid and humanoid.Health>0 then
+						F.setInvisible(false)
+						F.setInvisible(true)
+						return
+					end
+				end
+			end)
 		end
 		F.saveRespawnTPPosition(char)
 	end)
@@ -2204,6 +2340,7 @@ pcall(function()
 	end
 end)
 
+-- 起動時復元
 pcall(function()
 	if S.noclipEnabled then task.spawn(function() task.wait(1); F.setNoclip(true) end) end
 	if S.infiniteJumpEnabled then task.spawn(function() task.wait(1); F.setInfiniteJump(true) end) end
