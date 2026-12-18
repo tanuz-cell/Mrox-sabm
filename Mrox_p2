@@ -1,5 +1,5 @@
 -- ============================================================
---  Mrox SABM script Part 2 (Invisible: 深さ15 + 正立 + アニメ同期 + 壁判定 + Tool対応)
+--  Mrox SABM script Part 2 (Invisible + Bypass Wall + AutoGrab Fix)
 -- ============================================================
 print("[Mrox P2] start")
 
@@ -18,6 +18,7 @@ local UI={
 	stealPage=M.stealPage, togglePage=M.togglePage, perfPage=M.perfPage,
 	tweenBtn=M.tweenBtn, instantBtn=M.instantBtn, teleportBtn=M.teleportBtn,
 	forwardTPBtn=M.forwardTPBtn, instantResetBtn=M.instantResetBtn, autoReturnBtn=M.autoReturnBtn,
+	bypassWallBtn=M.bypassWallBtn,
 	noclipBtn=M.noclipBtn, infiniteJumpBtn=M.infiniteJumpBtn, noGravityBtn=M.noGravityBtn,
 	invisibleBtn=M.invisibleBtn, autoGrabBtn=M.autoGrabBtn, optimizerBtn=M.optimizerBtn,
 	unwalkBtn=M.unwalkBtn, openGrabWindowBtn=M.openGrabWindowBtn, resetConfigBtn=M.resetConfigBtn,
@@ -53,6 +54,8 @@ local S={
 	optimizerLevel=0,
 	unwalkEnabled=SAVED.unwalkEnabled or false,
 	autoReturnEnabled=SAVED.autoReturnEnabled or false,
+	bypassWallEnabled=SAVED.bypassWallEnabled or false,
+	bypassInProgress=false,
 	currentMode=SAVED.currentMode or "Tween",
 	currentSpeed=SAVED.currentSpeed or 200,
 	currentWalkSpeed=SAVED.currentWalkSpeed or 30,
@@ -129,6 +132,7 @@ local CONST={
 	WALL_BUFFER=1.0,
 	WALL_FACING_DOT=-0.3,
 	VIRTUAL_MIN_Y=-200,
+	BYPASS_MAX_RADIUS=999999,
 }
 
 local F={}
@@ -166,6 +170,7 @@ function F.persistConfig()
 	SAVED.currentMode=S.currentMode
 	SAVED.currentSpeed=S.currentSpeed
 	SAVED.autoReturnEnabled=S.autoReturnEnabled
+	SAVED.bypassWallEnabled=S.bypassWallEnabled
 	SAVED.noclipEnabled=S.noclipEnabled
 	SAVED.infiniteJumpEnabled=S.infiniteJumpEnabled
 	SAVED.noGravityEnabled=S.noGravityEnabled
@@ -256,6 +261,7 @@ function F.refreshToggles()
 	F.updateToggle(UI.autoGrabBtn,"Auto Grab",S.autoGrabEnabled)
 	F.updateToggle(UI.unwalkBtn,"UnWalk",S.unwalkEnabled)
 	F.updateToggle(UI.autoReturnBtn,"Auto Return",S.autoReturnEnabled)
+	F.updateToggle(UI.bypassWallBtn,"Bypass Wall",S.bypassWallEnabled)
 	F.updateOptimizerButton()
 end
 
@@ -1010,7 +1016,6 @@ function F.setCharacterSurfaceVisible(char, visible)
 	end
 end
 
--- アニメーション
 function F.findAnimation(animate, ...)
 	for _, name in ipairs({...}) do
 		local folder=animate:FindFirstChild(name)
@@ -1203,6 +1208,7 @@ function F.startInvisibleLoop()
 		end
 
 		if S.isTeleporting then return end
+		if S.bypassInProgress then return end
 
 		if not S.invisibleVirtualPos then
 			S.invisibleVirtualPos=root.Position+Vector3.new(0,S.invisibleDepth,0)
@@ -1334,7 +1340,7 @@ function F.setInvisible(enabled)
 end
 
 -- ============================================================
--- Tool フック（★ Backpack安全アクセス）
+-- Tool フック
 -- ============================================================
 function F.hookTool(tool)
 	if not tool or not tool:IsA("Tool") then return end
@@ -1374,13 +1380,11 @@ function F.setupToolHook()
 		if ok then S.toolHookConn = conn end
 	end
 
-	-- 既存のBackpack（FindFirstChildで安全に）
 	local backpack = player:FindFirstChild("Backpack")
 	if backpack then
 		hookBackpack(backpack)
 	end
 
-	-- 後から来る Backpack を監視
 	local ok2, pconn = pcall(function()
 		return player.ChildAdded:Connect(function(child)
 			if child.Name == "Backpack" then
@@ -1391,7 +1395,6 @@ function F.setupToolHook()
 	end)
 	if ok2 then S.toolHookPlayerConn = pconn end
 
-	-- キャラクター側のTool
 	local function hookCharacter(char)
 		if not char then return end
 		pcall(function()
@@ -1414,7 +1417,6 @@ function F.setupToolHook()
 		player.CharacterAdded:Connect(function(char)
 			task.wait(0.5)
 			hookCharacter(char)
-			-- Backpack 再作成時にもフック
 			local bp = player:FindFirstChild("Backpack")
 			if bp then hookBackpack(bp) end
 		end)
@@ -1449,16 +1451,33 @@ function F.getPromptPart(prompt):BasePart?
 	return parent:FindFirstChildWhichIsA("BasePart",true)
 end
 
+-- ★ ブレインロット専用フィルタ
 function F.isStealPrompt(prompt):boolean
-	local at=prompt.ActionText or ""
-	local ot=prompt.ObjectText or ""
-	local s=(at.." "..ot):lower()
-	if s:find("steal") or s:find("grab") or s:find("pick") or s:find("take")
-		or s:find("collect") or s:find("harvest") or s:find("claim")
-		or s:find("open") or s:find("rob")
-		or s:find("盗") or s:find("収集") or s:find("取") or s:find("持") then
-		return true
+	if not prompt or not prompt.Parent then return false end
+	local at=(prompt.ActionText or ""):lower()
+	local ot=(prompt.ObjectText or ""):lower()
+
+	local excludePatterns={"buy","shop","purchase","open","use","craft",
+		"upgrade","sell","feed","door","chest","box","deposit","withdraw"}
+	for _,kw in ipairs(excludePatterns) do
+		if at:find(kw,1,true) then return false end
 	end
+
+	if at:find("steal") or at:find("rob") or at:find("盗") then return true end
+	if ot:find("steal") or ot:find("rob") then return true end
+
+	local part=F.getPromptPart(prompt)
+	if part then
+		local plot=part:FindFirstAncestorOfClass("Model")
+		if plot then
+			local earn=""
+			pcall(function()
+				earn=F.extractEarnText(plot,part,prompt)
+			end)
+			if earn~="" and earn:find("%$") then return true end
+		end
+	end
+
 	return false
 end
 
@@ -1553,6 +1572,59 @@ function F.triggerPromptAtPosition(prompt, surfacePos)
 
 	S.invisibleSurfacePos=nil
 	S.invisibleSuspend=false
+end
+
+-- ★ NEW: Bypass Wall(基地外のブレインロットにTP→盗む→元位置へ戻る)
+function F.bypassTeleportAndSteal(prompt, promptPos)
+	if not prompt or not prompt.Parent then return end
+	if not promptPos then return end
+	if S.bypassInProgress then return end
+	S.bypassInProgress=true
+
+	if S.invisibleEnabled then
+		local ok,err=pcall(function()
+			F.triggerPromptAtPosition(prompt, promptPos)
+		end)
+		S.bypassInProgress=false
+		if not ok then warn("[Mrox] bypass invisible error: "..tostring(err)) end
+		return
+	end
+
+	local char=player.Character
+	if not char then S.bypassInProgress=false; return end
+	local root=char:FindFirstChild("HumanoidRootPart")
+	local humanoid=char:FindFirstChildOfClass("Humanoid")
+	if not root or not humanoid then S.bypassInProgress=false; return end
+
+	local originCF = root.CFrame
+	local resolvedTarget = F.resolveTargetPosition(promptPos)
+
+	F.disableDangerStates(humanoid)
+
+	-- ターゲット位置へTP
+	root.CFrame = CFrame.new(resolvedTarget)
+	root.AssemblyLinearVelocity = Vector3.zero
+	root.AssemblyAngularVelocity = Vector3.zero
+	F.holdPosition(root, Vector3.new(0,0,-1), 0.02)
+
+	RunService.Heartbeat:Wait()
+	task.wait(CONST.SURFACE_REPLICATION_WAIT)
+
+	if humanoid.Health>0 then
+		pcall(function() F.triggerPrompt(prompt) end)
+	end
+	task.wait(CONST.SURFACE_TRIGGER_HOLD)
+
+	-- 元位置へ復帰
+	if player.Character==char then
+		root.CFrame = originCF
+		root.AssemblyLinearVelocity = Vector3.zero
+		root.AssemblyAngularVelocity = Vector3.zero
+		F.holdPosition(root, originCF.LookVector, 0.02)
+	end
+
+	F.restoreStates(humanoid)
+	S.bypassInProgress=false
 end
 
 function F.isOwnPlot(plot):boolean
@@ -1680,19 +1752,30 @@ function F.runAutoGrab()
 	pcall(function()
 		local now=os.clock()
 		if now-S.lastStealTime<CONST.STEAL_COOLDOWN then return end
+		if S.bypassInProgress then return end
+		if S.isTeleporting then return end
 		S.lastStealTime=now
 		local pos=F.getEffectivePosition()
+		local searchRadius = S.bypassWallEnabled and CONST.BYPASS_MAX_RADIUS or S.currentGrabRadius
 		if S.grabMode=="All" then
-			local prompt,promptDist,promptPos=F.findClosestPrompt(pos,S.currentGrabRadius)
+			local prompt,promptDist,promptPos=F.findClosestPrompt(pos,searchRadius)
 			if prompt then
-				F.triggerPromptAtPosition(prompt,promptPos)
+				if S.bypassWallEnabled then
+					F.bypassTeleportAndSteal(prompt,promptPos)
+				else
+					F.triggerPromptAtPosition(prompt,promptPos)
+				end
 				F.setStatus(("AutoGrab[All]: Steal (%.1f studs)"):format(promptDist),Color3.fromRGB(100,220,120))
 			end
 		else
 			if not S.selectedTargetUid then F.setStatus("Target未選択",Color3.fromRGB(255,200,100)); return end
-			local prompt,promptDist,promptPos=F.findTargetPrompt(pos,S.currentGrabRadius)
+			local prompt,promptDist,promptPos=F.findTargetPrompt(pos,searchRadius)
 			if prompt then
-				F.triggerPromptAtPosition(prompt,promptPos)
+				if S.bypassWallEnabled then
+					F.bypassTeleportAndSteal(prompt,promptPos)
+				else
+					F.triggerPromptAtPosition(prompt,promptPos)
+				end
 				F.setStatus(("AutoGrab[Target]: Steal (%.1f studs)"):format(promptDist),Color3.fromRGB(255,150,200))
 			else
 				F.setStatus("Targetが範囲外です",Color3.fromRGB(255,200,100))
@@ -1712,6 +1795,7 @@ function F.setAutoGrab(enabled)
 			if not S.autoGrabEnabled then return end
 			if S.invisibleSuspend then return end
 			if S.surfaceForTool then return end
+			if S.bypassInProgress then return end
 			local now=os.clock()
 			if now-S.lastAutoGrabCheck>=CONST.AUTO_GRAB_INTERVAL then
 				S.lastAutoGrabCheck=now
@@ -1719,9 +1803,21 @@ function F.setAutoGrab(enabled)
 			end
 		end)
 		local modeText=S.grabMode=="All" and "All" or "Target"
-		F.setStatus(("Auto Grab ON (%s / 他拠点限定)"):format(modeText),Color3.fromRGB(255,100,180))
+		F.setStatus(("Auto Grab ON (%s)"):format(modeText),Color3.fromRGB(255,100,180))
 	else
 		F.setStatus("Auto Grab OFF",Color3.fromRGB(180,180,190))
+	end
+end
+
+-- ★ NEW: Bypass Wall トグル
+function F.setBypassWall(enabled)
+	S.bypassWallEnabled=enabled
+	F.refreshToggles()
+	F.persistConfig()
+	if enabled then
+		F.setStatus("Bypass Wall ON (自動TP盗みモード)",Color3.fromRGB(255,100,180))
+	else
+		F.setStatus("Bypass Wall OFF",Color3.fromRGB(180,180,190))
 	end
 end
 
@@ -2246,6 +2342,11 @@ if UI.autoReturnBtn then
 		end)
 	end)
 end
+if UI.bypassWallBtn then
+	UI.bypassWallBtn.MouseButton1Click:Connect(function()
+		pcall(function() F.setBypassWall(not S.bypassWallEnabled) end)
+	end)
+end
 if UI.noclipBtn then
 	UI.noclipBtn.MouseButton1Click:Connect(function()
 		pcall(function()
@@ -2298,6 +2399,8 @@ if UI.resetConfigBtn then
 			S.currentMode=CFG.currentMode
 			S.currentSpeed=CFG.currentSpeed
 			S.autoReturnEnabled=CFG.autoReturnEnabled
+			S.bypassWallEnabled=CFG.bypassWallEnabled or false
+			S.bypassInProgress=false
 			S.noclipEnabled=false
 			S.infiniteJumpEnabled=false
 			S.noGravityEnabled=false
@@ -2478,6 +2581,7 @@ pcall(function()
 		S.invisibleSurfacePos=nil
 		S.surfaceForTool=false
 		S._wasSurfaceForTool=false
+		S.bypassInProgress=false
 		S.lastValidGroundY=nil
 		if S.invisibleHeartbeatConn then S.invisibleHeartbeatConn:Disconnect(); S.invisibleHeartbeatConn=nil end
 		if S.invisibleJumpConn then S.invisibleJumpConn:Disconnect(); S.invisibleJumpConn=nil end
