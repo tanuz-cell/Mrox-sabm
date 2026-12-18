@@ -35,6 +35,7 @@ end
 
 local DEFAULT_CONFIG={
 	currentMode="Tween",currentSpeed=200,autoReturnEnabled=false,
+	bypassWallEnabled=false,
 	noclipEnabled=false,infiniteJumpEnabled=false,noGravityEnabled=false,
 	invisibleEnabled=false,autoGrabEnabled=false,optimizerEnabled=false,
 	unwalkEnabled=false,currentWalkSpeed=30,currentGrabRadius=20,
@@ -353,7 +354,10 @@ instantBtn.ZIndex=6
 local autoReturnBtn=makeButton(stealPage,"Auto Return: OFF",0,28,BW,BH,BTN_OFF_COLOR)
 autoReturnBtn.ZIndex=5
 
-local tweenSliderY=28+BH+8
+local bypassWallBtn=makeButton(stealPage,"Bypass Wall: OFF",0,28+BH+GAP,BW,BH,BTN_OFF_COLOR)
+bypassWallBtn.ZIndex=5
+
+local tweenSliderY=28+(BH+GAP)*2+8
 local tweenSlider=makeSlider(stealPage,tweenSliderY,("Tween Speed: %d"):format(SAVED_CONFIG.currentSpeed or 200),SAVED_CONFIG.currentSpeed or 200)
 
 local togglePage=tabPages["Toggles"]
@@ -631,6 +635,7 @@ M.teleportBtn=teleportBtn
 M.forwardTPBtn=forwardTPBtn
 M.instantResetBtn=instantResetBtn
 M.autoReturnBtn=autoReturnBtn
+M.bypassWallBtn=bypassWallBtn
 M.noclipBtn=noclipBtn
 M.infiniteJumpBtn=infiniteJumpBtn
 M.noGravityBtn=noGravityBtn
