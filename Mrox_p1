@@ -35,7 +35,8 @@ end
 
 local DEFAULT_CONFIG={
 	currentMode="Tween",currentSpeed=200,autoReturnEnabled=false,
-	bypassWallEnabled=false,
+	bypassWallEnabled=false,  -- 互換性のため残す(実際はautoStealAllEnabledを使用)
+	autoStealAllEnabled=false,
 	noclipEnabled=false,infiniteJumpEnabled=false,noGravityEnabled=false,
 	invisibleEnabled=false,autoGrabEnabled=false,optimizerEnabled=false,
 	unwalkEnabled=false,currentWalkSpeed=30,currentGrabRadius=20,
@@ -329,6 +330,9 @@ local GRAB_RADIUS_MIN=5
 local GRAB_RADIUS_MAX=100
 local FORWARD_TP_DISTANCE=30
 
+-- ============================================================
+-- Steal ページ
+-- ============================================================
 local stealPage=tabPages["Steal"]
 local modeLabel=Instance.new("TextLabel")
 modeLabel.Size=UDim2.new(0,32,0,22)
@@ -354,12 +358,13 @@ instantBtn.ZIndex=6
 local autoReturnBtn=makeButton(stealPage,"Auto Return: OFF",0,28,BW,BH,BTN_OFF_COLOR)
 autoReturnBtn.ZIndex=5
 
-local bypassWallBtn=makeButton(stealPage,"Bypass Wall: OFF",0,28+BH+GAP,BW,BH,BTN_OFF_COLOR)
-bypassWallBtn.ZIndex=5
-
-local tweenSliderY=28+(BH+GAP)*2+8
+-- ★ bypassWallBtn は削除、tweenSliderY を元の位置に戻す
+local tweenSliderY=28+BH+8
 local tweenSlider=makeSlider(stealPage,tweenSliderY,("Tween Speed: %d"):format(SAVED_CONFIG.currentSpeed or 200),SAVED_CONFIG.currentSpeed or 200)
 
+-- ============================================================
+-- Toggles ページ
+-- ============================================================
 local togglePage=tabPages["Toggles"]
 local TOGGLE_TOP=2
 local TOGGLE_STEP=BH+GAP
@@ -378,6 +383,9 @@ local bottomButtonsY=grabRadiusSliderY+SLIDER_BLOCK_H+6
 local openGrabWindowBtn=makeButton(togglePage,"Open Grab Window",0,bottomButtonsY,BW,BH,BTN_OFF_COLOR)
 local resetConfigBtn=makeButton(togglePage,"Reset Config",0,bottomButtonsY+BH+GAP,BW,BH,BTN_OFF_COLOR)
 
+-- ============================================================
+-- Performance ページ
+-- ============================================================
 local perfPage=tabPages["Performance"]
 local PERF_TOP=2
 local PERF_STEP=BH+GAP
@@ -398,6 +406,9 @@ perfNote.Active=false
 perfNote.ZIndex=5
 perfNote.Parent=perfPage
 
+-- ============================================================
+-- Grab ウィンドウ
+-- ============================================================
 local grabWindow=Instance.new("Frame")
 grabWindow.Size=UDim2.new(0,230,0,320)
 grabWindow.Position=UDim2.new(0.5,-350,0.5,-160)
@@ -524,11 +535,15 @@ listPadding.Parent=targetListFrame
 
 targetListFrame.AutomaticCanvasSize=Enum.AutomaticSize.Y
 
+-- ============================================================
+-- Movement パネル (★ 4ボタンに拡張)
+-- ============================================================
 local MOVEMENT_BTN_W=130
 local MOVEMENT_BTN_H=28
 local MOVEMENT_PAD=6
 local MOVEMENT_TITLE_H=18
-local movementPanelH=MOVEMENT_TITLE_H+MOVEMENT_PAD*4+MOVEMENT_BTN_H*3
+-- ★ 4ボタン用の高さ
+local movementPanelH=MOVEMENT_TITLE_H+MOVEMENT_PAD*5+MOVEMENT_BTN_H*4
 local movementPanelW=MOVEMENT_BTN_W+MOVEMENT_PAD*2
 
 local movementPanel=Instance.new("Frame")
@@ -575,6 +590,10 @@ forwardTPBtn.TextSize=FS_SMALL
 local instantResetBtn=makeButton(movementPanel,"Instant Reset",MOVEMENT_PAD,movementBtnY0+(MOVEMENT_BTN_H+MOVEMENT_PAD)*2,MOVEMENT_BTN_W,MOVEMENT_BTN_H,BTN_OFF_COLOR)
 instantResetBtn.ZIndex=52
 instantResetBtn.TextSize=FS_SMALL
+-- ★ Auto Steal All ボタン追加
+local autoStealAllBtn=makeButton(movementPanel,"Auto Steal All",MOVEMENT_PAD,movementBtnY0+(MOVEMENT_BTN_H+MOVEMENT_PAD)*3,MOVEMENT_BTN_W,MOVEMENT_BTN_H,BTN_OFF_COLOR)
+autoStealAllBtn.ZIndex=52
+autoStealAllBtn.TextSize=FS_SMALL
 
 local statusLabel=Instance.new("TextLabel")
 statusLabel.Size=UDim2.new(1,-12,0,14)
@@ -635,7 +654,7 @@ M.teleportBtn=teleportBtn
 M.forwardTPBtn=forwardTPBtn
 M.instantResetBtn=instantResetBtn
 M.autoReturnBtn=autoReturnBtn
-M.bypassWallBtn=bypassWallBtn
+M.autoStealAllBtn=autoStealAllBtn
 M.noclipBtn=noclipBtn
 M.infiniteJumpBtn=infiniteJumpBtn
 M.noGravityBtn=noGravityBtn
