@@ -1,5 +1,5 @@
 -- ============================================================
---  Mrox SABM script Part 2 (Invisible: 地下わずか + 自分視点は地上)
+--  Mrox SABM script Part 2 (Invisible: 地下埋没 + ローカルゴースト)
 -- ============================================================
 print("[Mrox P2] start")
 
@@ -117,19 +117,16 @@ local S={
 	optLightingConn=nil,
 	optTerrainColors=nil,
 	optSavedQuality=nil,
-	-- ★ Invisible 用
-	invisibleConn=nil,
+	-- ★ Invisible
+	invisibleDepth=18,
+	invisibleVirtualPos=nil,
+	invisibleVirtualVelY=0,
 	invisibleHeartbeatConn=nil,
-	invisibleSavedCFrames=nil,
-	invisibleUndergroundOffset=5,
-	invisibleSavedHumanoidHealth=nil,
-	invisibleSavedHumanoidMaxHealth=nil,
-	invisibleOriginalPositions={},
-	-- ★ クライアント側のダミー表示用
+	invisibleJumpConn=nil,
+	invisibleGhostFolder=nil,
 	invisibleGhostParts={},
-	invisibleGhostConn=nil,
-	invisibleGroundY=nil,
-	invisibleLastGroundPos=nil,
+	invisibleSavedPartProps={},
+	invisibleWasEnabledOnRespawn=false,
 }
 
 local CONST={
@@ -151,8 +148,8 @@ local CONST={
 	NO_GRAVITY_JUMP_VELOCITY=50,
 	MIN_DRAG_THRESHOLD=6,
 	TELEPORT_STUCK_TIMEOUT=2.0,
-	-- ★ Invisible: ギリギリ見えない深さ
-	INVISIBLE_UNDERGROUND_OFFSET=5,
+	-- ★ 地下深さ(18 studs = 完全に埋まる)
+	INVISIBLE_DEPTH=18,
 }
 
 local F={}
@@ -372,7 +369,7 @@ function F.setupDrag(frame,handle,getTargetFrame)
 end
 
 -- ============================================================
--- 新 Optimizer
+-- Optimizer(ゴースト除外対応)
 -- ============================================================
 local WHITE=Color3.new(1,1,1)
 
@@ -399,7 +396,16 @@ function F.optPark(f,inst)
 	end)
 end
 
+function F.isGhostInstance(inst):boolean
+	if not S.invisibleGhostFolder then return false end
+	local ok,res=pcall(function()
+		return inst==S.invisibleGhostFolder or inst:IsDescendantOf(S.invisibleGhostFolder)
+	end)
+	return ok and res
+end
+
 function F.optIsPlayerCharacter(inst):boolean
+	if F.isGhostInstance(inst) then return true end
 	local ok,parent=pcall(function() return inst.Parent end)
 	if not ok or not parent then return false end
 	local am=parent:FindFirstAncestorOfClass("Model")
@@ -525,7 +531,9 @@ function F.optActivateFeature(f)
 			for _,root in {workspace,Lighting} do
 				for _,inst in root:GetDescendants() do
 					if not S.optActive[f] or S.optGen[f]~=g then return end
-					if f=="animation" then
+					if F.isGhostInstance(inst) then
+						-- skip ghost
+					elseif f=="animation" then
 						if not F.optIsPlayerCharacter(inst) then
 							pcall(handler,inst)
 						end
@@ -609,6 +617,7 @@ function F.applyOptimizerLevel(level)
 end
 
 function F.optOnAdded(inst)
+	if F.isGhostInstance(inst) then return end
 	for _,f in ipairs({"texture","animation","effects","motion","everything"}) do
 		if S.optActive[f] then
 			pcall(function()
@@ -752,6 +761,7 @@ function F.makeRayParams():RaycastParams
 	local char=player.Character
 	local list={}
 	if char then table.insert(list,char) end
+	if S.invisibleGhostFolder then table.insert(list,S.invisibleGhostFolder) end
 	params.FilterDescendantsInstances=list
 	params.IgnoreWater=true
 	return params
@@ -767,6 +777,17 @@ function F.resolveTargetPosition(targetPos):Vector3
 		return Vector3.new(targetPos.X,groundY,targetPos.Z)
 	end
 	return targetPos
+end
+
+function F.resolveVirtualGround(pos):number
+	local params=F.makeRayParams()
+	local origin=Vector3.new(pos.X,pos.Y+5,pos.Z)
+	local direction=Vector3.new(0,-100,0)
+	local result=workspace:Raycast(origin,direction,params)
+	if result then
+		return result.Position.Y+CONST.GROUND_OFFSET
+	end
+	return pos.Y
 end
 
 function F.isBlocked(from,to):(boolean,RaycastResult?)
@@ -1002,174 +1023,193 @@ function F.setNoGravity(enabled)
 end
 
 -- ============================================================
--- ★ Invisible(地下ギリギリ + 自分視点では地上表示)
---   他プレイヤー: 地面に少し埋まって見えない
---   自分: 通常の地上位置でダミー表示(実際の体は地下)
+-- ★ Invisible(地下埋没 + ローカルゴースト)
+--   自分: 地上にゴースト表示、カメラも地上、普通に動ける
+--   他者: 実際のキャラは18studs地下に埋まり完全に見えない
 -- ============================================================
-function F.getUndergroundTargetPosition(root)
-	if not root then return nil end
-	local basePos=root.Position
-	if S.invisibleSavedCFrames then
-		basePos=S.invisibleSavedCFrames.Position
-	end
-	return Vector3.new(basePos.X,basePos.Y-CONST.INVISIBLE_UNDERGROUND_OFFSET,basePos.Z)
+function F.isGhostInstance(inst):boolean
+	if not S.invisibleGhostFolder then return false end
+	local ok,res=pcall(function()
+		return inst==S.invisibleGhostFolder or inst:IsDescendantOf(S.invisibleGhostFolder)
+	end)
+	return ok and res
 end
 
--- ★ クライアント側でのみ見えるダミーキャラを作成
-function F.createGhostCharacter(originCFrame)
-	local char=player.Character
-	if not char then return end
-
-	-- 既存のゴーストを削除
-	F.destroyGhostCharacter()
-
-	local humanoid=char:FindFirstChildOfClass("Humanoid")
-	if not humanoid then return end
-
-	local ghostModel=Instance.new("Model")
-	ghostModel.Name="MroxGhost_" .. player.Name
-	ghostModel.Parent=workspace
-
-	-- 体の各パーツを複製(クライアント側でのみ表示される)
-	for _,part in ipairs(char:GetDescendants()) do
-		if part:IsA("BasePart") then
-			local ghostPart=part:Clone()
-			ghostPart.Name=part.Name
-			ghostPart.CanCollide=false
-			ghostPart.CanTouch=false
-			ghostPart.CanQuery=false
-			ghostPart.Anchored=true
-			ghostPart.Transparency=part.Transparency
-			ghostPart.Parent=ghostModel
-			table.insert(S.invisibleGhostParts,{ghost=ghostPart,original=part})
-		elseif part:IsA("Decal") or part:IsA("Texture") then
-			-- デカールは親パーツと一緒に複製されるのでスキップ
-		end
-	end
-
-	-- ゴーストの位置を元の位置に設定
-	for _,data in ipairs(S.invisibleGhostParts) do
-		local ghost=data.ghost
-		local original=data.original
-		if original:IsA("BasePart") and ghost:IsA("BasePart") then
-			ghost.CFrame=original.CFrame
-		end
-	end
-
-	-- ローカル表示のみ(他プレイヤーには見えない)
-	-- ゴーストは通常のパーツなので他プレイヤーにも見えるが、
-	-- ここではクライアント側でのみ生成しているので
-	-- サーバーには送信されず、他プレイヤーには見えない
-	-- (Workspaceに配置してもクライアント側で生成したインスタンスは
-	--  サーバーにレプリケートされない)
-
-	F.setStatus("Invisible: ゴースト生成完了",Color3.fromRGB(0,220,255))
-end
-
-function F.destroyGhostCharacter()
-	for _,data in ipairs(S.invisibleGhostParts) do
-		if data.ghost and data.ghost.Parent then
-			pcall(function() data.ghost:Destroy() end)
-		end
+function F.destroyGhost()
+	if S.invisibleGhostFolder then
+		pcall(function()
+			S.invisibleGhostFolder:Destroy()
+		end)
+		S.invisibleGhostFolder=nil
 	end
 	S.invisibleGhostParts={}
-	local existing=workspace:FindFirstChild("MroxGhost_" .. player.Name)
-	if existing then
-		pcall(function() existing:Destroy() end)
-	end
 end
 
--- ゴーストを元のキャラの位置に追従させる
-function F.updateGhostCharacter()
+function F.createGhost()
+	F.destroyGhost()
 	local char=player.Character
 	if not char then return end
-	local root=char:FindFirstChild("HumanoidRootPart")
-	if not root then return end
+	local folder=Instance.new("Folder")
+	folder.Name="MroxGhostFolder_"..player.Name
+	folder.Parent=workspace
+	S.invisibleGhostFolder=folder
+	S.invisibleGhostParts={}
+	S.invisibleSavedPartProps={}
 
-	-- 元の位置(地上)を計算
-	if S.invisibleSavedCFrames then
-		local groundCF=S.invisibleSavedCFrames
-		for _,data in ipairs(S.invisibleGhostParts) do
-			local ghost=data.ghost
-			local original=data.original
-			if ghost and original and original:IsA("BasePart") then
-				-- 元の位置を基準にオフセットを計算
-				local rootPos=root.Position
-				local savedPos=groundCF.Position
-				local offset=original.Position-rootPos
-				local targetPos=savedPos+offset
-				ghost.CFrame=CFrame.new(targetPos,groundCF.LookVector+targetPos)
+	local seen={}
+	local function cloneOne(realPart)
+		if seen[realPart] then return end
+		if not realPart:IsA("BasePart") then return end
+		seen[realPart]=true
+		local ghost=realPart:Clone()
+		ghost.Name=realPart.Name
+		ghost.Anchored=true
+		ghost.CanCollide=false
+		ghost.CanTouch=false
+		ghost.CanQuery=false
+		ghost.Massless=true
+		ghost.LocalTransparencyModifier=0
+		ghost.Transparency=realPart.Transparency
+		-- 不要なスクリプト/ジョイント/制約/パーティクルを削除
+		for _,d in ipairs(ghost:GetDescendants()) do
+			if d:IsA("BaseScript") or d:IsA("LocalScript") or d:IsA("ModuleScript") or d:IsA("JointInstance") or d:IsA("Constraint") or d:IsA("ParticleEmitter") or d:IsA("Trail") then
+				d:Destroy()
+			end
+		end
+		ghost.Parent=folder
+		S.invisibleGhostParts[realPart]=ghost
+	end
+
+	-- キャラクターの視覚パーツを複製(親がBasePartでないものだけクローン)
+	for _,desc in ipairs(char:GetDescendants()) do
+		if desc:IsA("BasePart") then
+			local parent=desc.Parent
+			if not (parent and parent:IsA("BasePart")) then
+				cloneOne(desc)
 			end
 		end
 	end
-end
-
-function F.applyInvisibleNow()
-	local char=player.Character
-	if not char then return end
-	local root=char:FindFirstChild("HumanoidRootPart")
-	if not root then return end
-
-	-- 元の位置を保存(初回のみ)
-	if not S.invisibleSavedCFrames then
-		S.invisibleSavedCFrames=root.CFrame
-		-- ゴーストを作成(クライアント側でのみ見える)
-		F.createGhostCharacter(root.CFrame)
-	end
-
-	-- 地下に移動(5 studs)
-	local undergroundPos=F.getUndergroundTargetPosition(root)
-	if not undergroundPos then return end
-	local lookDir=root.CFrame.LookVector
-	root.CFrame=CFrame.new(undergroundPos,undergroundPos+lookDir)
-	root.AssemblyLinearVelocity=Vector3.zero
-	root.AssemblyAngularVelocity=Vector3.zero
-
-	-- ダメージ無効化
-	local humanoid=char:FindFirstChildOfClass("Humanoid")
-	if humanoid then
-		if S.invisibleSavedHumanoidMaxHealth==nil then
-			S.invisibleSavedHumanoidMaxHealth=humanoid.MaxHealth
-			S.invisibleSavedHumanoidHealth=humanoid.Health
+	-- 保険
+	if next(S.invisibleGhostParts)==nil then
+		for _,desc in ipairs(char:GetDescendants()) do
+			if desc:IsA("BasePart") then cloneOne(desc) end
 		end
-		humanoid.MaxHealth=1e9
-		humanoid.Health=humanoid.MaxHealth
-		F.disableDangerStates(humanoid)
 	end
 end
 
-function F.restoreInvisibleNow()
-	local char=player.Character
-	if not char then return end
-	local root=char:FindFirstChild("HumanoidRootPart")
-	if not root then return end
+function F.hideRealCharacterLocally(char)
+	for _,desc in ipairs(char:GetDescendants()) do
+		if desc:IsA("BasePart") then
+			if S.invisibleSavedPartProps[desc]==nil then
+				S.invisibleSavedPartProps[desc]={
+					ltm=desc.LocalTransparencyModifier,
+					canCollide=desc.CanCollide,
+				}
+			end
+			desc.LocalTransparencyModifier=1
+			desc.CanCollide=false
+		elseif desc:IsA("Decal") or desc:IsA("Texture") then
+			if S.invisibleSavedPartProps[desc]==nil then
+				S.invisibleSavedPartProps[desc]={transparency=desc.Transparency}
+			end
+			desc.Transparency=1
+		end
+	end
+end
 
-	-- 元の位置に戻す
-	if S.invisibleSavedCFrames then
-		root.CFrame=S.invisibleSavedCFrames
-		root.AssemblyLinearVelocity=Vector3.zero
+function F.restoreRealCharacter(char)
+	for inst,props in pairs(S.invisibleSavedPartProps) do
+		if inst and inst.Parent then
+			pcall(function()
+				if inst:IsA("BasePart") then
+					inst.LocalTransparencyModifier=props.ltm or 0
+					inst.CanCollide=props.canCollide~=false
+				elseif inst:IsA("Decal") or inst:IsA("Texture") then
+					inst.Transparency=props.transparency or 0
+				end
+			end)
+		end
+	end
+	S.invisibleSavedPartProps={}
+end
+
+function F.updateGhostFromReal(depth)
+	local offset=Vector3.new(0,depth,0)
+	for realPart,ghostPart in pairs(S.invisibleGhostParts) do
+		if realPart and realPart.Parent and ghostPart and ghostPart.Parent then
+			ghostPart.CFrame=realPart.CFrame+offset
+		end
+	end
+end
+
+function F.startInvisibleLoop()
+	if S.invisibleHeartbeatConn then S.invisibleHeartbeatConn:Disconnect() end
+	local lastTime=os.clock()
+	S.invisibleHeartbeatConn=RunService.Heartbeat:Connect(function()
+		if not S.invisibleEnabled then return end
+		local char=player.Character
+		if not char then return end
+		local humanoid=char:FindFirstChildOfClass("Humanoid")
+		local root=char:FindFirstChild("HumanoidRootPart")
+		if not humanoid or not root then return end
+
+		local now=os.clock()
+		local dt=math.min(now-lastTime,0.1)
+		lastTime=now
+
+		if not S.invisibleVirtualPos then
+			S.invisibleVirtualPos=root.Position+Vector3.new(0,S.invisibleDepth,0)
+			S.invisibleVirtualVelY=0
+		end
+
+		-- 移動入力
+		local moveDir=humanoid.MoveDirection
+		local walkSpeed=S.currentWalkSpeed
+		if moveDir.Magnitude>0 then
+			local horiz=Vector3.new(moveDir.X,0,moveDir.Z)
+			if horiz.Magnitude>0.01 then
+				horiz=horiz.Unit
+				S.invisibleVirtualPos=S.invisibleVirtualPos+horiz*walkSpeed*dt
+			end
+		end
+
+		-- 仮想重力・ジャンプ
+		local gravity=196.2
+		S.invisibleVirtualVelY=S.invisibleVirtualVelY-gravity*dt
+		S.invisibleVirtualPos=S.invisibleVirtualPos+Vector3.new(0,S.invisibleVirtualVelY*dt,0)
+
+		-- 地面スナップ
+		local groundY=F.resolveVirtualGround(S.invisibleVirtualPos)
+		if S.invisibleVirtualPos.Y<=groundY then
+			S.invisibleVirtualPos=Vector3.new(S.invisibleVirtualPos.X,groundY,S.invisibleVirtualPos.Z)
+			S.invisibleVirtualVelY=0
+		end
+
+		-- 実体は地下へ
+		local realPos=S.invisibleVirtualPos-Vector3.new(0,S.invisibleDepth,0)
+		local lookDir=root.CFrame.LookVector
+		lookDir=Vector3.new(lookDir.X,0,lookDir.Z)
+		if lookDir.Magnitude<0.001 then lookDir=Vector3.new(0,0,-1) end
+		lookDir=lookDir.Unit
+		local realCF=CFrame.new(realPos,realPos+lookDir)
+
+		root.CFrame=realCF
+		root.AssemblyLinearVelocity=Vector3.new(moveDir.X*walkSpeed,0,moveDir.Z*walkSpeed)
 		root.AssemblyAngularVelocity=Vector3.zero
-		S.invisibleSavedCFrames=nil
-	end
 
-	-- ゴーストを削除
-	F.destroyGhostCharacter()
+		-- 走りアニメ維持
+		pcall(function()
+			humanoid:ChangeState(Enum.HumanoidStateType.Running)
+		end)
+		F.disableDangerStates(humanoid)
+		if humanoid.Health<humanoid.MaxHealth then humanoid.Health=humanoid.MaxHealth end
 
-	-- Humanoid 復元
-	local humanoid=char:FindFirstChildOfClass("Humanoid")
-	if humanoid then
-		if S.invisibleSavedHumanoidMaxHealth then
-			humanoid.MaxHealth=S.invisibleSavedHumanoidMaxHealth
-			if S.invisibleSavedHumanoidHealth then
-				humanoid.Health=math.min(S.invisibleSavedHumanoidHealth,humanoid.MaxHealth)
-			else
-				if humanoid.Health>humanoid.MaxHealth then humanoid.Health=humanoid.MaxHealth end
-			end
-		end
-		F.restoreStates(humanoid)
-	end
-	S.invisibleSavedHumanoidMaxHealth=nil
-	S.invisibleSavedHumanoidHealth=nil
+		-- カメラを地上高さへオフセット
+		humanoid.CameraOffset=Vector3.new(0,S.invisibleDepth,0)
+
+		-- ゴースト更新
+		F.updateGhostFromReal(S.invisibleDepth)
+	end)
 end
 
 function F.setInvisible(enabled)
@@ -1177,56 +1217,73 @@ function F.setInvisible(enabled)
 	F.refreshToggles()
 	F.persistConfig()
 
-	if S.invisibleConn then S.invisibleConn:Disconnect();S.invisibleConn=nil end
 	if S.invisibleHeartbeatConn then S.invisibleHeartbeatConn:Disconnect();S.invisibleHeartbeatConn=nil end
+	if S.invisibleJumpConn then S.invisibleJumpConn:Disconnect();S.invisibleJumpConn=nil end
+
+	local char=player.Character
+	local root=char and char:FindFirstChild("HumanoidRootPart")
+	local humanoid=char and char:FindFirstChildOfClass("Humanoid")
 
 	if enabled then
-		-- 即座に地下へ
-		F.applyInvisibleNow()
+		if not char or not root or not humanoid then
+			F.setStatus("キャラクターが見つかりません",Color3.fromRGB(255,100,100))
+			S.invisibleEnabled=false
+			F.refreshToggles()
+			return
+		end
+		S.invisibleDepth=CONST.INVISIBLE_DEPTH
+		S.invisibleVirtualPos=root.Position
+		local gy=F.resolveVirtualGround(S.invisibleVirtualPos)
+		S.invisibleVirtualPos=Vector3.new(S.invisibleVirtualPos.X,gy,S.invisibleVirtualPos.Z)
+		S.invisibleVirtualVelY=0
 
-		-- 毎フレーム地下に固定 + ゴースト更新
-		S.invisibleHeartbeatConn=RunService.Heartbeat:Connect(function()
+		F.createGhost()
+		F.hideRealCharacterLocally(char)
+
+		S.invisibleJumpConn=UserInputService.JumpRequest:Connect(function()
 			if not S.invisibleEnabled then return end
-			local char=player.Character
-			if not char then return end
-			local root=char:FindFirstChild("HumanoidRootPart")
-			if not root then return end
-
-			-- 地下の位置を維持
-			local undergroundPos=F.getUndergroundTargetPosition(root)
-			if undergroundPos then
-				local lookDir=root.CFrame.LookVector
-				root.CFrame=CFrame.new(undergroundPos,undergroundPos+lookDir)
-				root.AssemblyLinearVelocity=Vector3.zero
-				root.AssemblyAngularVelocity=Vector3.zero
-			end
-
-			-- ゴーストを元の位置に追従
-			F.updateGhostCharacter()
-
-			-- ダメージ無効化
-			local humanoid=char:FindFirstChildOfClass("Humanoid")
-			if humanoid then
-				if humanoid.MaxHealth<1e8 then
-					humanoid.MaxHealth=1e9
-				end
-				if humanoid.Health<humanoid.MaxHealth then
-					humanoid.Health=humanoid.MaxHealth
-				end
-				F.disableDangerStates(humanoid)
+			if S.invisibleVirtualVelY==0 then
+				S.invisibleVirtualVelY=CONST.JUMP_VELOCITY
 			end
 		end)
 
-		F.setStatus("Invisible ON (地下5 studs / 自分は地上表示)",Color3.fromRGB(0,220,255))
+		F.startInvisibleLoop()
+		F.setStatus(("Invisible ON (Depth %d / 自分のみ地上表示)"):format(S.invisibleDepth),Color3.fromRGB(0,220,255))
 	else
-		F.restoreInvisibleNow()
+		if char then
+			F.restoreRealCharacter(char)
+			if root and S.invisibleVirtualPos then
+				root.CFrame=CFrame.new(S.invisibleVirtualPos)
+				root.AssemblyLinearVelocity=Vector3.zero
+				root.AssemblyAngularVelocity=Vector3.zero
+			end
+			if humanoid then
+				humanoid.CameraOffset=Vector3.new(0,0,0)
+				F.restoreStates(humanoid)
+			end
+		end
+		F.destroyGhost()
+		S.invisibleVirtualPos=nil
+		S.invisibleVirtualVelY=0
 		F.setStatus("Invisible OFF",Color3.fromRGB(180,180,190))
 	end
 end
 
 -- ============================================================
--- Auto Grab
+-- Auto Grab(実効位置: Invisible中は仮想位置)
 -- ============================================================
+function F.getEffectivePosition()
+	if S.invisibleEnabled and S.invisibleVirtualPos then
+		return S.invisibleVirtualPos
+	end
+	local char=player.Character
+	if char then
+		local root=char:FindFirstChild("HumanoidRootPart")
+		if root then return root.Position end
+	end
+	return Vector3.zero
+end
+
 function F.getPromptPart(prompt):BasePart?
 	local parent=prompt.Parent
 	if not parent then return nil end
@@ -1401,12 +1458,7 @@ function F.runAutoGrab()
 		local now=os.clock()
 		if now-S.lastStealTime<CONST.STEAL_COOLDOWN then return end
 		S.lastStealTime=now
-		local char=player.Character
-		local pos=Vector3.zero
-		if char then
-			local root=char:FindFirstChild("HumanoidRootPart")
-			if root then pos=root.Position end
-		end
+		local pos=F.getEffectivePosition()
 		if S.grabMode=="All" then
 			local prompt,promptDist=F.findClosestPrompt(pos,S.currentGrabRadius)
 			if prompt then
@@ -1522,7 +1574,7 @@ function F.refreshTargetList()
 end
 
 -- ============================================================
--- テレポート本体
+-- テレポート本体(Invisible中は仮想位置も同期)
 -- ============================================================
 function F.cancelActive()
 	if S.activeConn then S.activeConn:Disconnect();S.activeConn=nil end
@@ -1585,6 +1637,19 @@ function F.doInstantTeleport(char,root,targetPos)
 	local lookDir=Vector3.new(root.CFrame.LookVector.X,0,root.CFrame.LookVector.Z)
 	if lookDir.Magnitude<0.001 then lookDir=Vector3.new(0,0,-1) end
 	lookDir=lookDir.Unit
+
+	if S.invisibleEnabled then
+		S.invisibleVirtualPos=targetPos
+		S.invisibleVirtualVelY=0
+		local realPos=targetPos-Vector3.new(0,S.invisibleDepth,0)
+		root.CFrame=CFrame.new(realPos,realPos+lookDir)
+		root.AssemblyLinearVelocity=Vector3.zero
+		root.AssemblyAngularVelocity=Vector3.zero
+		F.updateGhostFromReal(S.invisibleDepth)
+		if humanoid then F.restoreStates(humanoid) end
+		return
+	end
+
 	root.CFrame=CFrame.new(targetPos,targetPos+lookDir)
 	root.AssemblyLinearVelocity=Vector3.zero
 	root.AssemblyAngularVelocity=Vector3.zero
@@ -1597,6 +1662,52 @@ function F.doTweenTeleport(char,root,targetPos,speed,onComplete)
 	local humanoid=char:FindFirstChildOfClass("Humanoid")
 	if not humanoid then return end
 	F.disableDangerStates(humanoid)
+
+	if S.invisibleEnabled then
+		local startPos=S.invisibleVirtualPos or targetPos
+		local totalLen=(targetPos-startPos).Magnitude
+		if totalLen<0.01 then
+			F.doInstantTeleport(char,root,targetPos)
+			S.isTeleporting=false
+			S.lastTeleportTime=os.clock()
+			if onComplete then onComplete() end
+			return
+		end
+		local duration=math.max(0.05,totalLen/math.max(1,speed))
+		local startTime=os.clock()
+		local lookDir=Vector3.new(root.CFrame.LookVector.X,0,root.CFrame.LookVector.Z)
+		if lookDir.Magnitude<0.001 then lookDir=Vector3.new(0,0,-1) end
+		lookDir=lookDir.Unit
+		local conn
+		conn=RunService.Heartbeat:Connect(function()
+			if not S.invisibleEnabled or not player.Character or player.Character~=char then
+				conn:Disconnect()
+				if S.activeConn==conn then S.activeConn=nil end
+				S.isTeleporting=false
+				return
+			end
+			local alpha=math.clamp((os.clock()-startTime)/duration,0,1)
+			local eased=alpha*alpha*(3-2*alpha)
+			local curPos=startPos:Lerp(targetPos,eased)
+			S.invisibleVirtualPos=curPos
+			S.invisibleVirtualVelY=0
+			local realPos=curPos-Vector3.new(0,S.invisibleDepth,0)
+			root.CFrame=CFrame.new(realPos,realPos+lookDir)
+			root.AssemblyLinearVelocity=Vector3.zero
+			root.AssemblyAngularVelocity=Vector3.zero
+			F.updateGhostFromReal(S.invisibleDepth)
+			if alpha>=1 then
+				conn:Disconnect()
+				if S.activeConn==conn then S.activeConn=nil end
+				S.isTeleporting=false
+				S.lastTeleportTime=os.clock()
+				if onComplete then onComplete() end
+			end
+		end)
+		S.activeConn=conn
+		return
+	end
+
 	local path=F.buildPath(root.Position,targetPos)
 	local segments={}
 	local totalLen=0
@@ -1684,7 +1795,7 @@ function F.instantSteal()
 		end
 		if not targetPrompt then F.setStatus("Targetが見つかりません",Color3.fromRGB(255,200,100));return end
 	else
-		local myPos=root.Position
+		local myPos=F.getEffectivePosition()
 		local bestDist=math.huge
 		local all=F.getAllStealPrompts()
 		for _,item in ipairs(all) do
@@ -1699,7 +1810,7 @@ function F.instantSteal()
 	F.setStatus("Insta Steal: 盗み実行中...",Color3.fromRGB(0,180,255))
 	F.triggerPrompt(targetPrompt)
 	local resolvedPos=F.resolveTargetPosition(tpTargetPos)
-	local originPos=root.Position
+	local originPos=S.invisibleEnabled and S.invisibleVirtualPos or root.Position
 	S.isTeleporting=true
 	local function doAutoReturnIfNeeded()
 		if not S.autoReturnEnabled then
@@ -1765,7 +1876,8 @@ function F.forwardTeleport()
 	end
 	if forward.Magnitude<0.001 then forward=Vector3.new(0,0,-1) end
 	forward=forward.Unit
-	local targetPos=root.Position+forward*FORWARD_TP_DISTANCE
+	local basePos=S.invisibleEnabled and S.invisibleVirtualPos or root.Position
+	local targetPos=basePos+forward*FORWARD_TP_DISTANCE
 	S.isTeleporting=true
 	F.doInstantTeleport(char,root,targetPos)
 	S.isTeleporting=false
@@ -2004,11 +2116,16 @@ if UI.resetConfigBtn then
 			if S.infiniteJumpLoopConn then S.infiniteJumpLoopConn:Disconnect();S.infiniteJumpLoopConn=nil end
 			if S.noGravityConn then S.noGravityConn:Disconnect();S.noGravityConn=nil end
 			if S.noGravityJumpRequestConn then S.noGravityJumpRequestConn:Disconnect();S.noGravityJumpRequestConn=nil end
-			if S.invisibleConn then S.invisibleConn:Disconnect();S.invisibleConn=nil end
 			if S.invisibleHeartbeatConn then S.invisibleHeartbeatConn:Disconnect();S.invisibleHeartbeatConn=nil end
+			if S.invisibleJumpConn then S.invisibleJumpConn:Disconnect();S.invisibleJumpConn=nil end
 			if S.autoGrabConn then S.autoGrabConn:Disconnect();S.autoGrabConn=nil end
 			if S.unwalkConn then S.unwalkConn:Disconnect();S.unwalkConn=nil end
-			F.restoreInvisibleNow()
+			F.destroyGhost()
+			if player.Character then
+				F.restoreRealCharacter(player.Character)
+				local h=player.Character:FindFirstChildOfClass("Humanoid")
+				if h then h.CameraOffset=Vector3.new(0,0,0) end
+			end
 			F.restoreUnWalkNow()
 			F.applyWalkSpeedNow()
 			F.setStatus("Config Reset",Color3.fromRGB(255,150,150))
@@ -2155,14 +2272,17 @@ end
 -- ============================================================
 pcall(function()
 	player.CharacterAdded:Connect(function(char)
+		local wasInvisible=S.invisibleEnabled
 		F.cancelActive()
 		S.lastTeleportTime=0
 		S.respawnTPLocked=false
 		S.respawnTPPosition=nil
-		S.invisibleSavedCFrames=nil
-		S.invisibleSavedHumanoidMaxHealth=nil
-		S.invisibleSavedHumanoidHealth=nil
-		F.destroyGhostCharacter()
+		S.invisibleVirtualPos=nil
+		S.invisibleVirtualVelY=0
+		if S.invisibleHeartbeatConn then S.invisibleHeartbeatConn:Disconnect();S.invisibleHeartbeatConn=nil end
+		if S.invisibleJumpConn then S.invisibleJumpConn:Disconnect();S.invisibleJumpConn=nil end
+		F.destroyGhost()
+		S.invisibleSavedPartProps={}
 		if S.noGravityEnabled then
 			task.wait(0.2)
 			local humanoid=char:FindFirstChildOfClass("Humanoid")
@@ -2176,9 +2296,12 @@ pcall(function()
 			task.wait(0.1)
 			F.applyUnWalkNow()
 		end
-		if S.invisibleEnabled then
-			task.wait(0.3)
-			F.applyInvisibleNow()
+		if wasInvisible then
+			task.wait(0.4)
+			if player.Character==char and S.invisibleEnabled then
+				F.setInvisible(false)
+				F.setInvisible(true)
+			end
 		end
 		F.saveRespawnTPPosition(char)
 	end)
