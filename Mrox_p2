@@ -118,17 +118,16 @@ local S={
 	optTerrainColors=nil,
 	optSavedQuality=nil,
 	-- ★ Invisible
-	invisibleDepth=14,
+	invisibleDepth=15,
 	invisibleVirtualPos=nil,
 	invisibleVirtualVelY=0,
+	invisibleYaw=Vector3.new(0,0,-1),
 	invisibleHeartbeatConn=nil,
 	invisibleJumpConn=nil,
 	invisibleGhostFolder=nil,
 	invisibleGhostParts={},
 	invisibleSavedPartProps={},
-	invisibleWasEnabledOnRespawn=false,
 	invisibleSavedRootCFrame=nil,
-	invisiblePromptFireBusy=false,
 }
 
 local CONST={
@@ -150,8 +149,7 @@ local CONST={
 	NO_GRAVITY_JUMP_VELOCITY=50,
 	MIN_DRAG_THRESHOLD=6,
 	TELEPORT_STUCK_TIMEOUT=2.0,
-	-- ★ 地下深さ(14 studs)
-	INVISIBLE_DEPTH=14,
+	INVISIBLE_DEPTH=15,
 }
 
 local F={}
@@ -534,7 +532,6 @@ function F.optActivateFeature(f)
 				for _,inst in root:GetDescendants() do
 					if not S.optActive[f] or S.optGen[f]~=g then return end
 					if F.isGhostInstance(inst) then
-						-- skip ghost
 					elseif f=="animation" then
 						if not F.optIsPlayerCharacter(inst) then
 							pcall(handler,inst)
@@ -1025,7 +1022,7 @@ function F.setNoGravity(enabled)
 end
 
 -- ============================================================
--- ★ Invisible(地下埋没 + ローカルゴースト + うつ伏せ)
+-- ★ Invisible(地下埋没 + ローカルゴースト + うつ伏せ / Depth15)
 -- ============================================================
 function F.isGhostInstance(inst):boolean
 	if not S.invisibleGhostFolder then return false end
@@ -1045,13 +1042,37 @@ function F.destroyGhost()
 	S.invisibleGhostParts={}
 end
 
--- うつ伏せ用のCFrameを作る（X軸90度回転）
-function F.makeProneCFrame(pos:Vector3, lookDir:Vector3):CFrame
-	if lookDir.Magnitude<0.001 then lookDir=Vector3.new(0,0,-1) end
-	lookDir=Vector3.new(lookDir.X,0,lookDir.Z).Unit
-	-- 体をうつ伏せにする：X軸90度回転（前方向が下を向く）
-	local base=CFrame.new(pos,pos+lookDir)
+-- うつ伏せCFrame（水平yawベース）
+function F.makeProneCFrame(pos:Vector3, yawDir:Vector3):CFrame
+	local yaw=yawDir
+	if yaw.Magnitude<0.001 then yaw=Vector3.new(0,0,-1) end
+	yaw=Vector3.new(yaw.X,0,yaw.Z)
+	if yaw.Magnitude<0.001 then yaw=Vector3.new(0,0,-1) end
+	yaw=yaw.Unit
+	local base=CFrame.lookAt(pos,pos+yaw)
 	return base*CFrame.Angles(math.rad(90),0,0)
+end
+
+-- カメラの水平方向からyawを更新
+function F.updateInvisibleYawFromCamera(root)
+	local cam=workspace.CurrentCamera
+	if cam then
+		local cl=cam.CFrame.LookVector
+		local h=Vector3.new(cl.X,0,cl.Z)
+		if h.Magnitude>0.01 then
+			S.invisibleYaw=h.Unit
+			return
+		end
+	end
+	if S.invisibleYaw.Magnitude<0.001 then
+		local l=root.CFrame.LookVector
+		local h=Vector3.new(l.X,0,l.Z)
+		if h.Magnitude>0.01 then
+			S.invisibleYaw=h.Unit
+		else
+			S.invisibleYaw=Vector3.new(0,0,-1)
+		end
+	end
 end
 
 function F.createGhost()
@@ -1143,8 +1164,6 @@ function F.updateGhostFromReal(depth)
 	local offset=Vector3.new(0,depth,0)
 	for realPart,ghostPart in pairs(S.invisibleGhostParts) do
 		if realPart and realPart.Parent and ghostPart and ghostPart.Parent then
-			-- 実体はうつ伏せ（X軸90度回転）のCFrameを持っているので、
-			-- ゴーストも同じCFrame+オフセットにする
 			ghostPart.CFrame=realPart.CFrame+offset
 		end
 	end
@@ -1170,6 +1189,9 @@ function F.startInvisibleLoop()
 			S.invisibleVirtualVelY=0
 		end
 
+		-- yawをカメラの水平方向から更新
+		F.updateInvisibleYawFromCamera(root)
+
 		local moveDir=humanoid.MoveDirection
 		local walkSpeed=S.currentWalkSpeed
 		if moveDir.Magnitude>0 then
@@ -1190,10 +1212,8 @@ function F.startInvisibleLoop()
 			S.invisibleVirtualVelY=0
 		end
 
-		-- 実体は地下へ + うつ伏せ
 		local realPos=S.invisibleVirtualPos-Vector3.new(0,S.invisibleDepth,0)
-		local lookDir=root.CFrame.LookVector
-		local proneCF=F.makeProneCFrame(realPos,lookDir)
+		local proneCF=F.makeProneCFrame(realPos,S.invisibleYaw)
 
 		root.CFrame=proneCF
 		root.AssemblyLinearVelocity=Vector3.new(moveDir.X*walkSpeed,0,moveDir.Z*walkSpeed)
@@ -1205,10 +1225,8 @@ function F.startInvisibleLoop()
 		F.disableDangerStates(humanoid)
 		if humanoid.Health<humanoid.MaxHealth then humanoid.Health=humanoid.MaxHealth end
 
-		-- カメラを地上高さへオフセット
 		humanoid.CameraOffset=Vector3.new(0,S.invisibleDepth,0)
 
-		-- ゴースト更新
 		F.updateGhostFromReal(S.invisibleDepth)
 	end)
 end
@@ -1238,6 +1256,8 @@ function F.setInvisible(enabled)
 		S.invisibleVirtualPos=Vector3.new(S.invisibleVirtualPos.X,gy,S.invisibleVirtualPos.Z)
 		S.invisibleVirtualVelY=0
 		S.invisibleSavedRootCFrame=root.CFrame
+		-- 初期yawをカメラから
+		F.updateInvisibleYawFromCamera(root)
 
 		F.createGhost()
 		F.hideRealCharacterLocally(char)
@@ -1250,7 +1270,7 @@ function F.setInvisible(enabled)
 		end)
 
 		F.startInvisibleLoop()
-		F.setStatus(("Invisible ON (Depth %d / うつ伏せ / 自分のみ地上表示)"):format(S.invisibleDepth),Color3.fromRGB(0,220,255))
+		F.setStatus(("Invisible ON (Depth %d / うつ伏せ)"):format(S.invisibleDepth),Color3.fromRGB(0,220,255))
 	else
 		if char then
 			F.restoreRealCharacter(char)
@@ -1277,7 +1297,7 @@ function F.setInvisible(enabled)
 end
 
 -- ============================================================
--- Auto Grab(実効位置: Invisible中は仮想位置)
+-- Auto Grab
 -- ============================================================
 function F.getEffectivePosition()
 	if S.invisibleEnabled and S.invisibleVirtualPos then
@@ -1314,21 +1334,17 @@ function F.isStealPrompt(prompt):boolean
 	return false
 end
 
--- ★ Invisible中でも確実にプロンプトを発火させる強化版
 function F.triggerPrompt(prompt)
 	if not prompt or not prompt.Parent then return end
 	if not prompt:IsDescendantOf(workspace) then return end
 
-	local wasEnabled=prompt.Enabled
 	pcall(function()
-		prompt.Enabled=true
 		prompt.MaxActivationDistance=9e9
 		prompt.RequiresLineOfSight=false
 		prompt.ClickablePrompt=true
 		prompt.HoldDuration=0
 	end)
 
-	-- 方法1: fireproximityprompt（Executor組み込み）
 	local usedFire=false
 	pcall(function()
 		local fn=(getfenv and getfenv()["fireproximityprompt"]) or nil
@@ -1337,11 +1353,8 @@ function F.triggerPrompt(prompt)
 			usedFire=true
 		end
 	end)
-	if usedFire then
-		return
-	end
+	if usedFire then return end
 
-	-- 方法2: InputHoldBegin/End（公式API）
 	pcall(function()
 		prompt:InputHoldBegin()
 	end)
@@ -1349,79 +1362,6 @@ function F.triggerPrompt(prompt)
 	pcall(function()
 		prompt:InputHoldEnd()
 	end)
-
-	-- 方法3: InputHoldBegin が効かない場合の保険
-	-- （プロンプトを一瞬無効化→有効化して再発火）
-	task.wait(0.05)
-	if prompt and prompt.Parent then
-		pcall(function()
-			prompt:InputHoldBegin()
-		end)
-		task.wait(CONST.HOLD_DURATION)
-		pcall(function()
-			prompt:InputHoldEnd()
-		end)
-	end
-
-	-- 元のEnabledに戻す（盗みが成功していればEnabled=falseのままなので触らない）
-	if wasEnabled==false then
-		-- 何もしない
-	end
-end
-
--- ★ Invisible中に実体を一時的に地上へ戻してプロンプトを発火する
-function F.firePromptWithRealBody(prompt)
-	if not prompt or not prompt.Parent then return end
-	local char=player.Character
-	if not char then
-		F.triggerPrompt(prompt)
-		return
-	end
-	local root=char:FindFirstChild("HumanoidRootPart")
-	if not root then
-		F.triggerPrompt(prompt)
-		return
-	end
-	if S.invisiblePromptFireBusy then
-		F.triggerPrompt(prompt)
-		return
-	end
-
-	-- Invisible中でなければそのまま
-	if not S.invisibleEnabled then
-		F.triggerPrompt(prompt)
-		return
-	end
-
-	S.invisiblePromptFireBusy=true
-	local savedVirtualPos=S.invisibleVirtualPos
-	local savedVelY=S.invisibleVirtualVelY
-	local promptPart=F.getPromptPart(prompt)
-	local targetPos=promptPart and promptPart.Position or root.Position
-
-	-- 一時的に仮想位置をプロンプト位置へ移動（実体もその真下へ）
-	if S.invisibleVirtualPos then
-		S.invisibleVirtualPos=Vector3.new(targetPos.X,targetPos.Y+2,targetPos.Z)
-		S.invisibleVirtualVelY=0
-	end
-
-	-- 実体を地上のプロンプト位置へ一時的に移動してプロンプト発火
-	local realPos=Vector3.new(targetPos.X,targetPos.Y+2,targetPos.Z)
-	local proneCF=F.makeProneCFrame(realPos,Vector3.new(0,0,-1))
-	root.CFrame=proneCF
-	root.AssemblyLinearVelocity=Vector3.zero
-	root.AssemblyAngularVelocity=Vector3.zero
-
-	F.triggerPrompt(prompt)
-
-	task.wait(0.1)
-
-	-- 仮想位置を元に戻す
-	if S.invisibleEnabled then
-		S.invisibleVirtualPos=savedVirtualPos
-		S.invisibleVirtualVelY=savedVelY
-	end
-	S.invisiblePromptFireBusy=false
 end
 
 function F.isOwnPlot(plot):boolean
@@ -1557,22 +1497,14 @@ function F.runAutoGrab()
 		if S.grabMode=="All" then
 			local prompt,promptDist=F.findClosestPrompt(pos,S.currentGrabRadius)
 			if prompt then
-				if S.invisibleEnabled then
-					F.firePromptWithRealBody(prompt)
-				else
-					F.triggerPrompt(prompt)
-				end
+				F.triggerPrompt(prompt)
 				F.setStatus(("AutoGrab[All]: Steal (%.1f studs)"):format(promptDist),Color3.fromRGB(100,220,120))
 			end
 		else
 			if not S.selectedTargetUid then F.setStatus("Target未選択",Color3.fromRGB(255,200,100));return end
 			local prompt,promptDist=F.findTargetPrompt(pos,S.currentGrabRadius)
 			if prompt then
-				if S.invisibleEnabled then
-					F.firePromptWithRealBody(prompt)
-				else
-					F.triggerPrompt(prompt)
-				end
+				F.triggerPrompt(prompt)
 				F.setStatus(("AutoGrab[Target]: Steal (%.1f studs)"):format(promptDist),Color3.fromRGB(255,150,200))
 			else
 				F.setStatus("Targetが範囲外です",Color3.fromRGB(255,200,100))
@@ -1737,15 +1669,12 @@ end
 function F.doInstantTeleport(char,root,targetPos)
 	local humanoid=char:FindFirstChildOfClass("Humanoid")
 	if humanoid then F.disableDangerStates(humanoid) end
-	local lookDir=Vector3.new(root.CFrame.LookVector.X,0,root.CFrame.LookVector.Z)
-	if lookDir.Magnitude<0.001 then lookDir=Vector3.new(0,0,-1) end
-	lookDir=lookDir.Unit
 
 	if S.invisibleEnabled then
 		S.invisibleVirtualPos=targetPos
 		S.invisibleVirtualVelY=0
 		local realPos=targetPos-Vector3.new(0,S.invisibleDepth,0)
-		local proneCF=F.makeProneCFrame(realPos,lookDir)
+		local proneCF=F.makeProneCFrame(realPos,S.invisibleYaw)
 		root.CFrame=proneCF
 		root.AssemblyLinearVelocity=Vector3.zero
 		root.AssemblyAngularVelocity=Vector3.zero
@@ -1753,6 +1682,10 @@ function F.doInstantTeleport(char,root,targetPos)
 		if humanoid then F.restoreStates(humanoid) end
 		return
 	end
+
+	local lookDir=Vector3.new(root.CFrame.LookVector.X,0,root.CFrame.LookVector.Z)
+	if lookDir.Magnitude<0.001 then lookDir=Vector3.new(0,0,-1) end
+	lookDir=lookDir.Unit
 
 	root.CFrame=CFrame.new(targetPos,targetPos+lookDir)
 	root.AssemblyLinearVelocity=Vector3.zero
@@ -1779,9 +1712,6 @@ function F.doTweenTeleport(char,root,targetPos,speed,onComplete)
 		end
 		local duration=math.max(0.05,totalLen/math.max(1,speed))
 		local startTime=os.clock()
-		local lookDir=Vector3.new(root.CFrame.LookVector.X,0,root.CFrame.LookVector.Z)
-		if lookDir.Magnitude<0.001 then lookDir=Vector3.new(0,0,-1) end
-		lookDir=lookDir.Unit
 		local conn
 		conn=RunService.Heartbeat:Connect(function()
 			if not S.invisibleEnabled or not player.Character or player.Character~=char then
@@ -1796,7 +1726,7 @@ function F.doTweenTeleport(char,root,targetPos,speed,onComplete)
 			S.invisibleVirtualPos=curPos
 			S.invisibleVirtualVelY=0
 			local realPos=curPos-Vector3.new(0,S.invisibleDepth,0)
-			local proneCF=F.makeProneCFrame(realPos,lookDir)
+			local proneCF=F.makeProneCFrame(realPos,S.invisibleYaw)
 			root.CFrame=proneCF
 			root.AssemblyLinearVelocity=Vector3.zero
 			root.AssemblyAngularVelocity=Vector3.zero
@@ -1913,11 +1843,7 @@ function F.instantSteal()
 	if now-S.lastTeleportTime<CONST.COOLDOWN then F.setStatus("クールダウン中...",Color3.fromRGB(255,200,100));return end
 	if S.isTeleporting then F.setStatus("移動中です...",Color3.fromRGB(255,200,100));return end
 	F.setStatus("Insta Steal: 盗み実行中...",Color3.fromRGB(0,180,255))
-	if S.invisibleEnabled then
-		F.firePromptWithRealBody(targetPrompt)
-	else
-		F.triggerPrompt(targetPrompt)
-	end
+	F.triggerPrompt(targetPrompt)
 	local resolvedPos=F.resolveTargetPosition(tpTargetPos)
 	local originPos=S.invisibleEnabled and S.invisibleVirtualPos or root.Position
 	S.isTeleporting=true
@@ -1974,14 +1900,18 @@ function F.forwardTeleport()
 	local humanoid=char:FindFirstChildOfClass("Humanoid")
 	local root=char:FindFirstChild("HumanoidRootPart")
 	if not humanoid or humanoid.Health<=0 or not root then F.setStatus("移動できません",Color3.fromRGB(255,100,100));return end
-	local camera=workspace.CurrentCamera
 	local forward:Vector3
-	if camera then
-		local camLook=camera.CFrame.LookVector
-		forward=Vector3.new(camLook.X,0,camLook.Z)
+	if S.invisibleEnabled then
+		forward=S.invisibleYaw
 	else
-		local look=root.CFrame.LookVector
-		forward=Vector3.new(look.X,0,look.Z)
+		local camera=workspace.CurrentCamera
+		if camera then
+			local camLook=camera.CFrame.LookVector
+			forward=Vector3.new(camLook.X,0,camLook.Z)
+		else
+			local look=root.CFrame.LookVector
+			forward=Vector3.new(look.X,0,look.Z)
+		end
 	end
 	if forward.Magnitude<0.001 then forward=Vector3.new(0,0,-1) end
 	forward=forward.Unit
@@ -2004,10 +1934,12 @@ function F.instantReset()
 end
 
 -- ============================================================
--- Instant Steal のTP先
+-- Instant Steal のTP先（初回リスポーン以降固定）
 -- ============================================================
 function F.saveRespawnTPPosition(char)
 	if S.respawnTPLocked then return end
+	-- 初回リスポーン前は保存しない
+	if not S.didInitialRespawn then return end
 	task.spawn(function()
 		task.wait(0.3)
 		if player.Character~=char then return end
@@ -2027,7 +1959,7 @@ function F.saveRespawnTPPosition(char)
 						local resolved=F.resolveTargetPosition(p)
 						S.respawnTPPosition=resolved
 						S.respawnTPLocked=true
-						F.setStatus(("リスポーン位置を保存: (%.0f, %.0f, %.0f)"):format(resolved.X,resolved.Y,resolved.Z),Color3.fromRGB(100,220,120))
+						F.setStatus(("リスポーン位置を保存(固定): (%.0f, %.0f, %.0f)"):format(resolved.X,resolved.Y,resolved.Z),Color3.fromRGB(100,220,120))
 						return
 					end
 				else
@@ -2384,11 +2316,9 @@ pcall(function()
 		local wasInvisible=S.invisibleEnabled
 		F.cancelActive()
 		S.lastTeleportTime=0
-		S.respawnTPLocked=false
-		S.respawnTPPosition=nil
+		-- ★ respawnTPLocked / respawnTPPosition は初回以降リセットしない
 		S.invisibleVirtualPos=nil
 		S.invisibleVirtualVelY=0
-		S.invisiblePromptFireBusy=false
 		if S.invisibleHeartbeatConn then S.invisibleHeartbeatConn:Disconnect();S.invisibleHeartbeatConn=nil end
 		if S.invisibleJumpConn then S.invisibleJumpConn:Disconnect();S.invisibleJumpConn=nil end
 		F.destroyGhost()
@@ -2413,6 +2343,7 @@ pcall(function()
 				F.setInvisible(true)
 			end
 		end
+		-- 初回リスポーン後のみ保存される（locked=true ならスキップ）
 		F.saveRespawnTPPosition(char)
 	end)
 	if player.Character then
