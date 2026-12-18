@@ -93,10 +93,10 @@ local S={
 	invisibleAnimationsLoaded=false,
 	invisibleAnimateScript=nil,
 	invisibleAnimateScriptWasDisabled=nil,
-	-- ★ NEW: 一時停止(プロンプト発火用)
+	-- ★ 一時停止(プロンプト発火用)
 	invisibleSuspend=false,
 	invisibleSurfacePos=nil,
-	-- ★ NEW: WalkSpeed同期用
+	-- ★ WalkSpeed同期用
 	invisibleSavedWalkSpeed=nil,
 }
 
@@ -112,7 +112,6 @@ local CONST={
 	NO_GRAVITY_JUMP_VELOCITY=50, MIN_DRAG_THRESHOLD=6,
 	TELEPORT_STUCK_TIMEOUT=2.0,
 	INVISIBLE_DEPTH=15,
-	-- ★ NEW
 	FALLBACK_HOLD_DURATION=0.35,
 	SURFACE_TRIGGER_HOLD=0.05,
 	GROUND_SNAP_MAX_DIFF=50,
@@ -302,7 +301,7 @@ function F.setupDrag(frame,handle,getTargetFrame)
 end
 
 -- ============================================================
--- Optimizer (元コードと同一)
+-- Optimizer
 -- ============================================================
 local WHITE=Color3.new(1,1,1)
 function F.optSet(f,inst,prop,val)
@@ -606,7 +605,7 @@ function F.setUnWalk(enabled)
 end
 
 -- ============================================================
--- 位置バリデーション
+-- 位置バリデーション + レイ
 -- ============================================================
 function F.isFinite(n):boolean return n==n and n~=math.huge and n~=-math.huge end
 function F.isValidPosition(pos):boolean
@@ -659,6 +658,7 @@ function F.isBlocked(from,to):(boolean,RaycastResult?)
 	return result~=nil,result
 end
 
+-- ★ Luau標準の continue を使用(gotoは使わない)
 function F.buildPath(startPos,endPos):{Vector3}
 	local points={startPos}
 	local totalDist=(endPos-startPos).Magnitude
@@ -672,7 +672,10 @@ function F.buildPath(startPos,endPos):{Vector3}
 		local blocked,hit=F.isBlocked(prevPos,samplePos)
 		if blocked and hit then
 			local hitPos=hit.Position
-			if hit.Normal.Y<-0.5 then prevPos=samplePos; continue end
+			if hit.Normal.Y<-0.5 then
+				prevPos=samplePos
+				continue
+			end
 			local params=F.makeRayParams()
 			local clearance=CONST.AVOID_CLEARANCE
 			local testHeight=clearance
@@ -690,7 +693,6 @@ function F.buildPath(startPos,endPos):{Vector3}
 		else
 			prevPos=samplePos
 		end
-		::continue::
 	end
 	table.insert(points,endPos)
 	return points
@@ -1057,11 +1059,6 @@ function F.updateInvisibleAnimations(isMoving, isInAir)
 	end
 end
 
--- ★ 正立CFrame
-function F.makeUprightCFrame(pos:Vector3, yaw:number):CFrame
-	return CFrame.new(pos) * CFrame.Angles(0, yaw, 0)
-end
-
 function F.updateGhostFromReal()
 	local virtualPos=S.invisibleVirtualPos
 	if not virtualPos then return end
@@ -1249,7 +1246,6 @@ function F.getPromptPart(prompt):BasePart?
 	return parent:FindFirstChildWhichIsA("BasePart",true)
 end
 
--- ★ フィルタ拡張
 function F.isStealPrompt(prompt):boolean
 	local at=prompt.ActionText or ""
 	local ot=prompt.ObjectText or ""
@@ -1263,7 +1259,6 @@ function F.isStealPrompt(prompt):boolean
 	return false
 end
 
--- ★ プロンプト発火(通常)
 function F.triggerPrompt(prompt)
 	if not prompt or not prompt.Parent then return end
 	if not prompt:IsDescendantOf(workspace) then return end
@@ -1302,23 +1297,18 @@ function F.triggerPromptAtPosition(prompt, surfacePos)
 	if not root then F.triggerPrompt(prompt); return end
 	if not surfacePos then F.triggerPrompt(prompt); return end
 
-	-- 一時停止 + 地表へ移動
 	S.invisibleSuspend=true
 	S.invisibleSurfacePos=surfacePos + Vector3.new(0,3,0)
 	root.CFrame=CFrame.new(S.invisibleSurfacePos) * CFrame.Angles(0, S.invisibleFaceYaw, 0)
 	root.AssemblyLinearVelocity=Vector3.zero
 	root.AssemblyAngularVelocity=Vector3.zero
 
-	-- サーバーに位置反映を待つ
 	RunService.Heartbeat:Wait()
 
-	-- 発火
 	F.triggerPrompt(prompt)
 
-	-- 少し待つ
 	task.wait(CONST.SURFACE_TRIGGER_HOLD)
 
-	-- 復帰
 	S.invisibleSurfacePos=nil
 	S.invisibleSuspend=false
 end
@@ -1389,7 +1379,6 @@ function F.getAllStealPrompts()
 			end
 		end
 	end
-	-- ★ Plots外もスキャン(重複除外)
 	if #list==0 then
 		for _,desc in ipairs(workspace:GetDescendants()) do
 			if desc:IsA("ProximityPrompt") and desc.Enabled and F.isStealPrompt(desc) then
@@ -1445,7 +1434,6 @@ function F.findTargetPrompt(pos,radius)
 	return nil,radius,nil
 end
 
--- ★ triggerPromptAtPosition を使う
 function F.runAutoGrab()
 	pcall(function()
 		local now=os.clock()
@@ -1480,7 +1468,7 @@ function F.setAutoGrab(enabled)
 		S.lastAutoGrabCheck=os.clock()
 		S.autoGrabConn=RunService.Heartbeat:Connect(function()
 			if not S.autoGrabEnabled then return end
-			if S.invisibleSuspend then return end  -- ★ 発火中はスキップ
+			if S.invisibleSuspend then return end
 			local now=os.clock()
 			if now-S.lastAutoGrabCheck>=CONST.AUTO_GRAB_INTERVAL then
 				S.lastAutoGrabCheck=now
@@ -1766,7 +1754,6 @@ function F.doTweenTeleport(char,root,targetPos,speed,onComplete)
 	S.activeConn=conn
 end
 
--- ★ 発火順序修正 + triggerPromptAtPosition使用
 function F.instantSteal()
 	local char=player.Character
 	if not char then F.setStatus("キャラクターが見つかりません",Color3.fromRGB(255,100,100)); return end
@@ -1802,7 +1789,6 @@ function F.instantSteal()
 	if S.isTeleporting then F.setStatus("移動中です...",Color3.fromRGB(255,200,100)); return end
 	F.setStatus("Insta Steal: 盗み実行中...",Color3.fromRGB(0,180,255))
 
-	-- ★ テレポート先で先にプロンプト発火 → その後リスポーン位置へ
 	local resolvedPos=F.resolveTargetPosition(tpTargetPos)
 	local originPos=S.invisibleEnabled and S.invisibleVirtualPos or root.Position
 	S.isTeleporting=true
@@ -1832,18 +1818,15 @@ function F.instantSteal()
 	end
 
 	if S.currentMode=="Instant" then
-		-- ★ 先にリスポーン位置へ移動
 		F.doInstantTeleport(char,root,resolvedPos)
 		task.wait(0.05)
 		if player.Character~=char then S.isTeleporting=false; return end
-		-- ★ プロンプト位置で発火(地表に一瞬出て盗む)
 		F.triggerPromptAtPosition(targetPrompt, targetPromptPos or resolvedPos)
 		S.isTeleporting=false
 		S.lastTeleportTime=os.clock()
 		F.setStatus("Insta Steal 完了 (Instant) → リスポーン位置へ移動",Color3.fromRGB(100,220,120))
 		doAutoReturnIfNeeded()
 	else
-		-- Tween: リスポーン位置へ移動後、発火
 		F.doTweenTeleport(char,root,resolvedPos,S.currentSpeed,function()
 			if player.Character==char then
 				F.triggerPromptAtPosition(targetPrompt, targetPromptPos or resolvedPos)
@@ -1988,7 +1971,6 @@ if UI.minimizeBtn then
 	end)
 end
 
--- ボタン接続
 if UI.tweenBtn then
 	UI.tweenBtn.MouseButton1Click:Connect(function()
 		pcall(function() S.currentMode="Tween"; F.updateModeButtons(); F.persistConfig() end)
