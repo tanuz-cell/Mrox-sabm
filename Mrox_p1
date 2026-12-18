@@ -33,7 +33,14 @@ local function getConfigPath():string
 	return ("MroxSABM_config_%d.json"):format(player.UserId)
 end
 
-local DEFAULT_CONFIG={currentMode="Tween",currentSpeed=200,autoReturnEnabled=false,noclipEnabled=false,infiniteJumpEnabled=false,noGravityEnabled=false,invisibleEnabled=false,autoGrabEnabled=false,optimizerEnabled=false,unwalkEnabled=false,currentWalkSpeed=30,currentGrabRadius=20,grabMode="All",selectedTargetUid=nil,INSTANT_HOLD_TIME=0.05,AUTO_RETURN_DELAY=0.1}
+local DEFAULT_CONFIG={
+	currentMode="Tween",currentSpeed=200,autoReturnEnabled=false,
+	noclipEnabled=false,infiniteJumpEnabled=false,noGravityEnabled=false,
+	invisibleEnabled=false,autoGrabEnabled=false,optimizerEnabled=false,
+	unwalkEnabled=false,currentWalkSpeed=30,currentGrabRadius=20,
+	grabMode="All",selectedTargetUid=nil,
+	INSTANT_HOLD_TIME=0.05,AUTO_RETURN_DELAY=0.1
+}
 
 local function loadConfig():{[string]:any}
 	if HAS_FILESYSTEM then
@@ -356,7 +363,6 @@ local togglesCount=5
 local noclipBtn=makeButton(togglePage,"Noclip: OFF",0,TOGGLE_TOP+TOGGLE_STEP*0,BW,BH,BTN_OFF_COLOR)
 local infiniteJumpBtn=makeButton(togglePage,"Inf Jump: OFF",0,TOGGLE_TOP+TOGGLE_STEP*1,BW,BH,BTN_OFF_COLOR)
 local noGravityBtn=makeButton(togglePage,"No Gravity: OFF",0,TOGGLE_TOP+TOGGLE_STEP*2,BW,BH,BTN_OFF_COLOR)
--- ★ Auto Defense を削除し、Invisible を追加
 local invisibleBtn=makeButton(togglePage,"Invisible: OFF",0,TOGGLE_TOP+TOGGLE_STEP*3,BW,BH,BTN_OFF_COLOR)
 local autoGrabBtn=makeButton(togglePage,"Auto Grab: OFF",0,TOGGLE_TOP+TOGGLE_STEP*4,BW,BH,BTN_OFF_COLOR)
 
@@ -377,7 +383,7 @@ local perfNote=Instance.new("TextLabel")
 perfNote.Size=UDim2.new(1,0,0,30)
 perfNote.Position=UDim2.new(0,0,0,PERF_TOP+PERF_STEP*2+6)
 perfNote.BackgroundTransparency=1
-perfNote.Text="Optimizer: 全体軽量化\nUnWalk: キャラ固定(のっぺり)"
+perfNote.Text="Optimizer: 全体軽量化\nUnWalk: キャラ固定"
 perfNote.TextColor3=Color3.fromRGB(150,150,160)
 perfNote.Font=Enum.Font.Gotham
 perfNote.TextSize=FS_SMALL
@@ -628,7 +634,6 @@ M.autoReturnBtn=autoReturnBtn
 M.noclipBtn=noclipBtn
 M.infiniteJumpBtn=infiniteJumpBtn
 M.noGravityBtn=noGravityBtn
--- ★ Auto Defense を削除し、Invisible を追加
 M.invisibleBtn=invisibleBtn
 M.autoGrabBtn=autoGrabBtn
 M.optimizerBtn=optimizerBtn
