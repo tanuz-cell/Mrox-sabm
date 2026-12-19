@@ -35,7 +35,7 @@ end
 
 local DEFAULT_CONFIG={
 	currentMode="Tween",currentSpeed=200,autoReturnEnabled=false,
-	bypassWallEnabled=false,  -- 互換性のため残す(実際はautoStealAllEnabledを使用)
+	bypassModeEnabled=false,
 	autoStealAllEnabled=false,
 	noclipEnabled=false,infiniteJumpEnabled=false,noGravityEnabled=false,
 	invisibleEnabled=false,autoGrabEnabled=false,optimizerEnabled=false,
@@ -358,8 +358,11 @@ instantBtn.ZIndex=6
 local autoReturnBtn=makeButton(stealPage,"Auto Return: OFF",0,28,BW,BH,BTN_OFF_COLOR)
 autoReturnBtn.ZIndex=5
 
--- ★ bypassWallBtn は削除、tweenSliderY を元の位置に戻す
-local tweenSliderY=28+BH+8
+-- ★ Bypass Mode ボタン追加
+local bypassModeBtn=makeButton(stealPage,"Bypass Mode: OFF",0,28+BH+GAP,BW,BH,BTN_OFF_COLOR)
+bypassModeBtn.ZIndex=5
+
+local tweenSliderY=28+(BH+GAP)*2+8
 local tweenSlider=makeSlider(stealPage,tweenSliderY,("Tween Speed: %d"):format(SAVED_CONFIG.currentSpeed or 200),SAVED_CONFIG.currentSpeed or 200)
 
 -- ============================================================
@@ -536,13 +539,12 @@ listPadding.Parent=targetListFrame
 targetListFrame.AutomaticCanvasSize=Enum.AutomaticSize.Y
 
 -- ============================================================
--- Movement パネル (★ 4ボタンに拡張)
+-- Movement パネル (4ボタン)
 -- ============================================================
 local MOVEMENT_BTN_W=130
 local MOVEMENT_BTN_H=28
 local MOVEMENT_PAD=6
 local MOVEMENT_TITLE_H=18
--- ★ 4ボタン用の高さ
 local movementPanelH=MOVEMENT_TITLE_H+MOVEMENT_PAD*5+MOVEMENT_BTN_H*4
 local movementPanelW=MOVEMENT_BTN_W+MOVEMENT_PAD*2
 
@@ -590,7 +592,6 @@ forwardTPBtn.TextSize=FS_SMALL
 local instantResetBtn=makeButton(movementPanel,"Instant Reset",MOVEMENT_PAD,movementBtnY0+(MOVEMENT_BTN_H+MOVEMENT_PAD)*2,MOVEMENT_BTN_W,MOVEMENT_BTN_H,BTN_OFF_COLOR)
 instantResetBtn.ZIndex=52
 instantResetBtn.TextSize=FS_SMALL
--- ★ Auto Steal All ボタン追加
 local autoStealAllBtn=makeButton(movementPanel,"Auto Steal All",MOVEMENT_PAD,movementBtnY0+(MOVEMENT_BTN_H+MOVEMENT_PAD)*3,MOVEMENT_BTN_W,MOVEMENT_BTN_H,BTN_OFF_COLOR)
 autoStealAllBtn.ZIndex=52
 autoStealAllBtn.TextSize=FS_SMALL
@@ -654,6 +655,7 @@ M.teleportBtn=teleportBtn
 M.forwardTPBtn=forwardTPBtn
 M.instantResetBtn=instantResetBtn
 M.autoReturnBtn=autoReturnBtn
+M.bypassModeBtn=bypassModeBtn
 M.autoStealAllBtn=autoStealAllBtn
 M.noclipBtn=noclipBtn
 M.infiniteJumpBtn=infiniteJumpBtn
