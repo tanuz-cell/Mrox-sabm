@@ -1,5 +1,5 @@
 -- ============================================================
---  Mrox SABM script Part 2 (Invisible + Auto Steal All + AutoGrab Fix)
+--  Mrox SABM script Part 2 (Bypass Mode + Y250 Arc Tween)
 -- ============================================================
 print("[Mrox P2] start")
 
@@ -18,6 +18,7 @@ local UI={
 	stealPage=M.stealPage, togglePage=M.togglePage, perfPage=M.perfPage,
 	tweenBtn=M.tweenBtn, instantBtn=M.instantBtn, teleportBtn=M.teleportBtn,
 	forwardTPBtn=M.forwardTPBtn, instantResetBtn=M.instantResetBtn, autoReturnBtn=M.autoReturnBtn,
+	bypassModeBtn=M.bypassModeBtn,
 	autoStealAllBtn=M.autoStealAllBtn,
 	noclipBtn=M.noclipBtn, infiniteJumpBtn=M.infiniteJumpBtn, noGravityBtn=M.noGravityBtn,
 	invisibleBtn=M.invisibleBtn, autoGrabBtn=M.autoGrabBtn, optimizerBtn=M.optimizerBtn,
@@ -44,7 +45,6 @@ local FORWARD_TP_DISTANCE=M.FORWARD_TP_DISTANCE
 local FS=M.FS
 local FS_SMALL=M.FS_SMALL
 
--- ★ プレイヤー参加時刻の追跡
 local playerJoinTimes = {}
 for _, p in ipairs(Players:GetPlayers()) do
 	playerJoinTimes[p] = -1e9
@@ -66,6 +66,10 @@ local S={
 	optimizerLevel=0,
 	unwalkEnabled=SAVED.unwalkEnabled or false,
 	autoReturnEnabled=SAVED.autoReturnEnabled or false,
+	-- ★ Bypass Mode
+	bypassModeEnabled=SAVED.bypassModeEnabled or false,
+	_bypassGlitchLastTime=0,
+	-- Auto Steal All
 	autoStealAllEnabled=SAVED.autoStealAllEnabled or false,
 	autoStealAllActive=false,
 	autoStealAllCancelled=false,
@@ -143,11 +147,15 @@ local CONST={
 	VIRTUAL_MIN_Y=-200,
 	AUTO_STEAL_MAX_RADIUS=999999,
 	AUTO_STEAL_CYCLE_WAIT=0.15,
-	-- ★ 新規フィルタ用
 	RECENT_PLAYER_THRESHOLD=35,
 	FUSING_TRANSPARENCY_MIN=0.1,
 	FUSING_TRANSPARENCY_MAX=0.95,
 	DETECTION_TIMEOUT=0.5,
+	-- ★ Bypass Mode
+	BYPASS_GLITCH_OFFSET=Vector3.new(0, 9999, 0),
+	BYPASS_GLITCH_COOLDOWN=0.1,
+	-- ★ Tween arc
+	TWEEN_ARC_ALTITUDE=250,
 }
 
 local F={}
@@ -185,6 +193,7 @@ function F.persistConfig()
 	SAVED.currentMode=S.currentMode
 	SAVED.currentSpeed=S.currentSpeed
 	SAVED.autoReturnEnabled=S.autoReturnEnabled
+	SAVED.bypassModeEnabled=S.bypassModeEnabled
 	SAVED.autoStealAllEnabled=S.autoStealAllEnabled
 	SAVED.noclipEnabled=S.noclipEnabled
 	SAVED.infiniteJumpEnabled=S.infiniteJumpEnabled
@@ -276,6 +285,8 @@ function F.refreshToggles()
 	F.updateToggle(UI.autoGrabBtn,"Auto Grab",S.autoGrabEnabled)
 	F.updateToggle(UI.unwalkBtn,"UnWalk",S.unwalkEnabled)
 	F.updateToggle(UI.autoReturnBtn,"Auto Return",S.autoReturnEnabled)
+	-- ★ Bypass Mode
+	F.updateToggle(UI.bypassModeBtn,"Bypass Mode",S.bypassModeEnabled)
 	if UI.autoStealAllBtn then
 		local show = S.autoStealAllEnabled or S.autoStealAllActive
 		UI.autoStealAllBtn.Text = "Auto Steal All"..(show and ": ON" or ": OFF")
@@ -346,10 +357,7 @@ function F.isBrainrotFusing(prompt, part)
 	if not part then return false end
 	local model = F.getBrainrotModel(prompt, part)
 	if not model then return false end
-	
 	local fusingKeywords = {"in fuse","fusing","in machine"}
-	
-	-- テキストチェック
 	for _, desc in ipairs(model:GetDescendants()) do
 		if desc:IsA("TextLabel") and desc.Text~="" then
 			local lower = desc.Text:lower()
@@ -368,8 +376,6 @@ function F.isBrainrotFusing(prompt, part)
 			end
 		end
 	end
-	
-	-- 半透明チェック
 	for _, desc in ipairs(model:GetDescendants()) do
 		if desc:IsA("BasePart") then
 			local t = desc.Transparency
@@ -378,7 +384,6 @@ function F.isBrainrotFusing(prompt, part)
 			end
 		end
 	end
-	
 	return false
 end
 
@@ -1707,7 +1712,6 @@ function F.triggerPromptAtPosition(prompt, surfacePos)
 	S.invisibleSuspend=false
 end
 
--- ★ steal成功検知
 function F.detectStolen(prompt, part, beforeEnabled, beforePos)
 	if not prompt then return true end
 	if not prompt.Parent then return true end
@@ -1723,7 +1727,30 @@ function F.detectStolen(prompt, part, beforeEnabled, beforePos)
 	return false
 end
 
--- ★★ Bypass/TP steal cycle - 成功可否を返す
+-- ★★ Bypass Mode: 座標グリッチ
+function F.doBypassGlitch(char, root)
+	if not S.bypassModeEnabled then return end
+	if not root or not root.Parent then return end
+	local now = os.clock()
+	if S._bypassGlitchLastTime > 0 and (now - S._bypassGlitchLastTime) < CONST.BYPASS_GLITCH_COOLDOWN then
+		return
+	end
+	S._bypassGlitchLastTime = now
+
+	local originCF = root.CFrame
+	-- グリッチ: 一瞬遥か上空へ
+	root.CFrame = CFrame.new(originCF.Position + CONST.BYPASS_GLITCH_OFFSET)
+	root.AssemblyLinearVelocity = Vector3.zero
+	root.AssemblyAngularVelocity = Vector3.zero
+	RunService.Heartbeat:Wait()
+	-- 即座に元位置へ戻す
+	if root.Parent then
+		root.CFrame = originCF
+		root.AssemblyLinearVelocity = Vector3.zero
+		root.AssemblyAngularVelocity = Vector3.zero
+	end
+end
+
 function F.bypassTeleportAndSteal(prompt, promptPos, successReturnPos)
 	if not prompt or not prompt.Parent then return false end
 	if not promptPos then return false end
@@ -1738,7 +1765,6 @@ function F.bypassTeleportAndSteal(prompt, promptPos, successReturnPos)
 			local beforeEnabled = prompt.Enabled
 			local beforePos = part and part.Position
 			F.triggerPromptAtPosition(prompt, promptPos)
-			-- 検知ポーリング
 			local detStart = os.clock()
 			while os.clock() - detStart < CONST.DETECTION_TIMEOUT do
 				if S.autoStealAllCancelled then break end
@@ -1760,19 +1786,16 @@ function F.bypassTeleportAndSteal(prompt, promptPos, successReturnPos)
 		local originCF = root.CFrame
 		local resolvedTarget = F.resolveTargetPosition(promptPos)
 
-		-- 検知用のbefore状態
 		local part = F.getPromptPart(prompt)
 		local beforeEnabled = prompt.Enabled
 		local beforePos = part and part.Position
 
 		F.disableDangerStates(humanoid)
 
-		-- ターゲットへTP
 		root.CFrame = CFrame.new(resolvedTarget)
 		root.AssemblyLinearVelocity = Vector3.zero
 		root.AssemblyAngularVelocity = Vector3.zero
 
-		-- レプリケーション待ち(キャンセルチェック付き)
 		local cancelDetected = false
 		local startTime = os.clock()
 		while os.clock() - startTime < CONST.SURFACE_REPLICATION_WAIT do
@@ -1782,10 +1805,8 @@ function F.bypassTeleportAndSteal(prompt, promptPos, successReturnPos)
 			RunService.Heartbeat:Wait()
 		end
 
-		-- プロンプト発火 + 盗み検知
 		if not cancelDetected and humanoid.Health > 0 and player.Character == char then
 			pcall(function() F.triggerPrompt(prompt) end)
-			-- 検知ポーリング
 			local detStart = os.clock()
 			while os.clock() - detStart < CONST.DETECTION_TIMEOUT do
 				if S.autoStealAllCancelled then break end
@@ -1799,7 +1820,6 @@ function F.bypassTeleportAndSteal(prompt, promptPos, successReturnPos)
 			end
 		end
 
-		-- 帰還先決定: 成功 + successReturnPos 指定なら成功先、それ以外は元位置
 		if player.Character == char and root.Parent then
 			if stealSuccess and successReturnPos then
 				root.CFrame = CFrame.new(successReturnPos)
@@ -1918,7 +1938,6 @@ function F.getAllStealPrompts()
 	return list
 end
 
--- ★★ findClosestPrompt - フィルタ対応版
 function F.findClosestPrompt(pos, radius, opts)
 	opts = opts or {}
 	local skipFusing = opts.skipFusing or false
@@ -1968,7 +1987,7 @@ function F.findTargetPrompt(pos,radius)
 end
 
 -- ============================================================
--- ★★ Auto Steal All
+-- Auto Steal All
 -- ============================================================
 function F.autoStealAllStart()
 	if S.autoStealAllActive then return end
@@ -2010,14 +2029,12 @@ function F.autoStealAllLoop()
 		if not char or not root or not humanoid then
 			task.wait(0.3)
 		else
-			-- ★ フィルタ適用: fusing除外 + 35秒未満プレイヤー除外
 			local prompt, dist, promptPos = F.findClosestPrompt(anchorPos, CONST.AUTO_STEAL_MAX_RADIUS, {
 				skipFusing = true,
 				skipRecentPlayers = true,
 			})
 
 			if prompt then
-				-- ★ 初回stealの成功時のみ respawnTPPosition へTP する成功先を渡す
 				local successReturnPos = nil
 				if not firstStealDone and S.respawnTPPosition then
 					successReturnPos = S.respawnTPPosition
@@ -2039,7 +2056,6 @@ function F.autoStealAllLoop()
 				else
 					attemptsWithoutSuccess = attemptsWithoutSuccess + 1
 					if attemptsWithoutSuccess >= 5 then
-						-- 5回連続失敗で一旦あきらめて位置リセット(アンカー更新なし)
 						attemptsWithoutSuccess = 0
 					end
 				end
@@ -2122,6 +2138,18 @@ function F.setAutoGrab(enabled)
 		F.setStatus(("Auto Grab ON (%s)"):format(modeText),Color3.fromRGB(255,100,180))
 	else
 		F.setStatus("Auto Grab OFF",Color3.fromRGB(180,180,190))
+	end
+end
+
+-- ★ Bypass Mode トグル
+function F.setBypassMode(enabled)
+	S.bypassModeEnabled=enabled
+	F.refreshToggles()
+	F.persistConfig()
+	if enabled then
+		F.setStatus("Bypass Mode ON (座標グリッチ)",Color3.fromRGB(255,100,180))
+	else
+		F.setStatus("Bypass Mode OFF",Color3.fromRGB(180,180,190))
 	end
 end
 
@@ -2257,6 +2285,10 @@ end
 function F.doInstantTeleport(char,root,targetPos)
 	local humanoid=char:FindFirstChildOfClass("Humanoid")
 	if humanoid then F.disableDangerStates(humanoid) end
+
+	-- ★ Bypass Mode: 座標グリッチ
+	F.doBypassGlitch(char, root)
+
 	local lookDir=Vector3.new(root.CFrame.LookVector.X,0,root.CFrame.LookVector.Z)
 	if lookDir.Magnitude<0.001 then lookDir=Vector3.new(0,0,-1) end
 	lookDir=lookDir.Unit
@@ -2285,10 +2317,14 @@ function F.doInstantTeleport(char,root,targetPos)
 	if humanoid then F.restoreStates(humanoid) end
 end
 
+-- ★ doTweenTeleport: Bypass Mode + Y250弧
 function F.doTweenTeleport(char,root,targetPos,speed,onComplete)
 	local humanoid=char:FindFirstChildOfClass("Humanoid")
 	if not humanoid then return end
 	F.disableDangerStates(humanoid)
+
+	-- ★ Bypass Mode: 座標グリッチ
+	F.doBypassGlitch(char, root)
 
 	if S.invisibleEnabled then
 		local startPos=S.invisibleVirtualPos or targetPos
@@ -2336,69 +2372,68 @@ function F.doTweenTeleport(char,root,targetPos,speed,onComplete)
 		return
 	end
 
-	local path=F.buildPath(root.Position,targetPos)
-	local segments={}
-	local totalLen=0
-	for idx=1,#path-1 do
-		local a,b=path[idx],path[idx+1]
-		local len=(b-a).Magnitude
-		if len>0.01 then table.insert(segments,{from=a,to=b,len=len}); totalLen+=len end
-	end
-	if totalLen<0.01 then
-		F.doInstantTeleport(char,root,targetPos)
-		F.setStatus("すでに到着しています",Color3.fromRGB(100,220,120))
+	-- ★ 非Invisible: Y=250 弧 tween
+	local startPos = root.Position
+	local totalLen = (targetPos - startPos).Magnitude
+	if totalLen < 0.01 then
+		F.doInstantTeleport(char, root, targetPos)
 		S.isTeleporting=false
 		S.lastTeleportTime=os.clock()
 		F.restoreStates(humanoid)
 		if onComplete then onComplete() end
 		return
 	end
-	local duration=math.max(0.05,totalLen/math.max(1,speed))
-	local startTime=os.clock()
-	local lookDir=Vector3.new(root.CFrame.LookVector.X,0,root.CFrame.LookVector.Z)
-	if lookDir.Magnitude<0.001 then lookDir=Vector3.new(0,0,-1) end
-	lookDir=lookDir.Unit
-	local function positionAtDistance(dist)
-		local acc=0
-		for _,seg in ipairs(segments) do
-			if dist<=acc+seg.len then
-				local localT=(dist-acc)/seg.len
-				return seg.from:Lerp(seg.to,localT)
-			end
-			acc+=seg.len
+
+	local ARC_ALTITUDE = CONST.TWEEN_ARC_ALTITUDE
+	local duration = math.max(0.05, totalLen/math.max(1, speed))
+	local startTime = os.clock()
+	local lookDir = Vector3.new(root.CFrame.LookVector.X, 0, root.CFrame.LookVector.Z)
+	if lookDir.Magnitude < 0.001 then lookDir = Vector3.new(0, 0, -1) end
+	lookDir = lookDir.Unit
+
+	local function positionAtAlpha(alpha)
+		local x = startPos.X + (targetPos.X - startPos.X) * alpha
+		local z = startPos.Z + (targetPos.Z - startPos.Z) * alpha
+		local y
+		if alpha <= 0.5 then
+			local t = alpha * 2
+			y = startPos.Y + (ARC_ALTITUDE - startPos.Y) * t
+		else
+			local t = (alpha - 0.5) * 2
+			y = ARC_ALTITUDE + (targetPos.Y - ARC_ALTITUDE) * t
 		end
-		return segments[#segments].to
+		return Vector3.new(x, y, z)
 	end
+
 	local conn
-	conn=RunService.Heartbeat:Connect(function()
-		if not player.Character or player.Character~=char then
+	conn = RunService.Heartbeat:Connect(function()
+		if not player.Character or player.Character ~= char then
 			conn:Disconnect(); S.activeConn=nil; S.isTeleporting=false; return
 		end
-		local elapsed=os.clock()-startTime
-		local alpha=math.clamp(elapsed/duration,0,1)
-		local eased=alpha*alpha*(3-2*alpha)
-		local traveled=totalLen*eased
-		local currentPos=positionAtDistance(traveled)
-		root.CFrame=CFrame.new(currentPos,currentPos+lookDir)
-		root.AssemblyLinearVelocity=Vector3.zero
-		root.AssemblyAngularVelocity=Vector3.zero
-		if alpha>=1 then
+		local elapsed = os.clock() - startTime
+		local alpha = math.clamp(elapsed/duration, 0, 1)
+		local eased = alpha*alpha*(3-2*alpha)
+		local currentPos = positionAtAlpha(eased)
+		root.CFrame = CFrame.new(currentPos, currentPos+lookDir)
+		root.AssemblyLinearVelocity = Vector3.zero
+		root.AssemblyAngularVelocity = Vector3.zero
+		if alpha >= 1 then
 			conn:Disconnect()
-			S.activeConn=nil
-			root.CFrame=CFrame.new(targetPos,targetPos+lookDir)
-			root.AssemblyLinearVelocity=Vector3.zero
-			root.AssemblyAngularVelocity=Vector3.zero
-			S.isTeleporting=false
-			S.lastTeleportTime=os.clock()
-			F.gradualSnapToGround(char,root,targetPos.Y)
+			S.activeConn = nil
+			root.CFrame = CFrame.new(targetPos, targetPos+lookDir)
+			root.AssemblyLinearVelocity = Vector3.zero
+			root.AssemblyAngularVelocity = Vector3.zero
+			S.isTeleporting = false
+			S.lastTeleportTime = os.clock()
+			F.gradualSnapToGround(char, root, targetPos.Y)
 			task.wait(0.02)
 			F.restoreStates(humanoid)
-			local finalPos=root.Position
-			F.setStatus(("到着: (%.0f, %.0f, %.0f)"):format(finalPos.X,finalPos.Y,finalPos.Z),Color3.fromRGB(100,220,120))
+			local finalPos = root.Position
+			F.setStatus(("到着: (%.0f, %.0f, %.0f)"):format(finalPos.X, finalPos.Y, finalPos.Z), Color3.fromRGB(100,220,120))
 			if onComplete then onComplete() end
 		end
 	end)
-	S.activeConn=conn
+	S.activeConn = conn
 end
 
 function F.instantSteal()
@@ -2646,6 +2681,12 @@ if UI.autoReturnBtn then
 		end)
 	end)
 end
+-- ★ Bypass Mode ボタン
+if UI.bypassModeBtn then
+	UI.bypassModeBtn.MouseButton1Click:Connect(function()
+		pcall(function() F.setBypassMode(not S.bypassModeEnabled) end)
+	end)
+end
 if UI.autoStealAllBtn then
 	UI.autoStealAllBtn.MouseButton1Click:Connect(function()
 		pcall(function()
@@ -2709,6 +2750,7 @@ if UI.resetConfigBtn then
 			S.currentMode=CFG.currentMode
 			S.currentSpeed=CFG.currentSpeed
 			S.autoReturnEnabled=CFG.autoReturnEnabled
+			S.bypassModeEnabled=CFG.bypassModeEnabled or false
 			S.autoStealAllEnabled=false
 			S.autoStealAllActive=false
 			S.autoStealAllCancelled=true
