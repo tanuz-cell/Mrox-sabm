@@ -1,5 +1,5 @@
 -- ============================================================
---  Mrox SABM script Part 2 (Bypass Mode + Y250 Arc Tween)
+--  Mrox SABM script Part 2 (Bypass Underground + AutoSteal Reflect + AutoGrab Lock)
 -- ============================================================
 print("[Mrox P2] start")
 
@@ -66,7 +66,7 @@ local S={
 	optimizerLevel=0,
 	unwalkEnabled=SAVED.unwalkEnabled or false,
 	autoReturnEnabled=SAVED.autoReturnEnabled or false,
-	-- ★ Bypass Mode
+	-- Bypass Mode
 	bypassModeEnabled=SAVED.bypassModeEnabled or false,
 	_bypassGlitchLastTime=0,
 	-- Auto Steal All
@@ -74,6 +74,14 @@ local S={
 	autoStealAllActive=false,
 	autoStealAllCancelled=false,
 	bypassInProgress=false,
+	-- ★ Auto Grab steal lock
+	autoGrabStealActive=false,
+	autoGrabCurrentPrompt=nil,
+	autoGrabCurrentPart=nil,
+	autoGrabBeforeEnabled=nil,
+	autoGrabBeforePos=nil,
+	autoGrabStealStartTime=0,
+	-- 既存
 	currentMode=SAVED.currentMode or "Tween",
 	currentSpeed=SAVED.currentSpeed or 200,
 	currentWalkSpeed=SAVED.currentWalkSpeed or 30,
@@ -151,11 +159,13 @@ local CONST={
 	FUSING_TRANSPARENCY_MIN=0.1,
 	FUSING_TRANSPARENCY_MAX=0.95,
 	DETECTION_TIMEOUT=0.5,
-	-- ★ Bypass Mode
-	BYPASS_GLITCH_OFFSET=Vector3.new(0, 9999, 0),
+	-- ★ Bypass Mode: 地下グリッチ
+	BYPASS_GLITCH_OFFSET=Vector3.new(0, -9999, 0),
 	BYPASS_GLITCH_COOLDOWN=0.1,
 	-- ★ Tween arc
 	TWEEN_ARC_ALTITUDE=250,
+	-- ★ Auto Grab steal lock
+	AUTO_GRAB_STEAL_TIMEOUT=1.5,
 }
 
 local F={}
@@ -285,7 +295,6 @@ function F.refreshToggles()
 	F.updateToggle(UI.autoGrabBtn,"Auto Grab",S.autoGrabEnabled)
 	F.updateToggle(UI.unwalkBtn,"UnWalk",S.unwalkEnabled)
 	F.updateToggle(UI.autoReturnBtn,"Auto Return",S.autoReturnEnabled)
-	-- ★ Bypass Mode
 	F.updateToggle(UI.bypassModeBtn,"Bypass Mode",S.bypassModeEnabled)
 	if UI.autoStealAllBtn then
 		local show = S.autoStealAllEnabled or S.autoStealAllActive
@@ -296,7 +305,7 @@ function F.refreshToggles()
 end
 
 -- ============================================================
--- ★ 新規: プレイヤー/ブレインロット フィルタ
+-- プレイヤー/ブレインロット フィルタ
 -- ============================================================
 function F.isPlayerRecentlyJoined(p)
 	if not p then return false end
@@ -1727,7 +1736,7 @@ function F.detectStolen(prompt, part, beforeEnabled, beforePos)
 	return false
 end
 
--- ★★ Bypass Mode: 座標グリッチ
+-- ★★ Bypass Mode: 座標を地下へグリッチ
 function F.doBypassGlitch(char, root)
 	if not S.bypassModeEnabled then return end
 	if not root or not root.Parent then return end
@@ -1738,12 +1747,11 @@ function F.doBypassGlitch(char, root)
 	S._bypassGlitchLastTime = now
 
 	local originCF = root.CFrame
-	-- グリッチ: 一瞬遥か上空へ
+	-- 地下へグリッチ
 	root.CFrame = CFrame.new(originCF.Position + CONST.BYPASS_GLITCH_OFFSET)
 	root.AssemblyLinearVelocity = Vector3.zero
 	root.AssemblyAngularVelocity = Vector3.zero
 	RunService.Heartbeat:Wait()
-	-- 即座に元位置へ戻す
 	if root.Parent then
 		root.CFrame = originCF
 		root.AssemblyLinearVelocity = Vector3.zero
@@ -1751,6 +1759,7 @@ function F.doBypassGlitch(char, root)
 	end
 end
 
+-- ★★ Bypass Teleport + Steal: ターゲットTP前/帰還TP前にグリッチ
 function F.bypassTeleportAndSteal(prompt, promptPos, successReturnPos)
 	if not prompt or not prompt.Parent then return false end
 	if not promptPos then return false end
@@ -1764,6 +1773,12 @@ function F.bypassTeleportAndSteal(prompt, promptPos, successReturnPos)
 			local part = F.getPromptPart(prompt)
 			local beforeEnabled = prompt.Enabled
 			local beforePos = part and part.Position
+			-- ★ bypass glitch (invisible: 地下位置で発動)
+			local char = player.Character
+			local root = char and char:FindFirstChild("HumanoidRootPart")
+			if root and root.Parent then
+				F.doBypassGlitch(char, root)
+			end
 			F.triggerPromptAtPosition(prompt, promptPos)
 			local detStart = os.clock()
 			while os.clock() - detStart < CONST.DETECTION_TIMEOUT do
@@ -1791,6 +1806,9 @@ function F.bypassTeleportAndSteal(prompt, promptPos, successReturnPos)
 		local beforePos = part and part.Position
 
 		F.disableDangerStates(humanoid)
+
+		-- ★ bypass glitch before TP to target
+		F.doBypassGlitch(char, root)
 
 		root.CFrame = CFrame.new(resolvedTarget)
 		root.AssemblyLinearVelocity = Vector3.zero
@@ -1821,6 +1839,9 @@ function F.bypassTeleportAndSteal(prompt, promptPos, successReturnPos)
 		end
 
 		if player.Character == char and root.Parent then
+			-- ★ bypass glitch before return TP
+			F.doBypassGlitch(char, root)
+
 			if stealSuccess and successReturnPos then
 				root.CFrame = CFrame.new(successReturnPos)
 			else
@@ -2084,34 +2105,88 @@ function F.setAutoStealAll(enabled)
 end
 
 -- ============================================================
--- Auto Grab
+-- Auto Grab(★ 盗み中ロック付き)
 -- ============================================================
+function F.autoGrabClearState()
+	S.autoGrabStealActive=false
+	S.autoGrabCurrentPrompt=nil
+	S.autoGrabCurrentPart=nil
+	S.autoGrabBeforeEnabled=nil
+	S.autoGrabBeforePos=nil
+	S.autoGrabStealStartTime=0
+end
+
 function F.runAutoGrab()
 	pcall(function()
 		if S.autoStealAllEnabled or S.autoStealAllActive then return end
+		-- ★ 盗み中は絶対にボタンを押さない
+		if S.autoGrabStealActive then return end
 		local now=os.clock()
 		if now-S.lastStealTime<CONST.STEAL_COOLDOWN then return end
 		if S.bypassInProgress then return end
 		if S.isTeleporting then return end
-		S.lastStealTime=now
+
 		local pos=F.getEffectivePosition()
 
+		local prompt, promptDist, promptPos
 		if S.grabMode=="All" then
-			local prompt,promptDist,promptPos=F.findClosestPrompt(pos,S.currentGrabRadius,{skipFusing=true})
-			if prompt then
-				F.triggerPromptAtPosition(prompt,promptPos)
-				F.setStatus(("AutoGrab[All]: Steal (%.1f studs)"):format(promptDist),Color3.fromRGB(100,220,120))
-			end
+			prompt,promptDist,promptPos=F.findClosestPrompt(pos,S.currentGrabRadius,{skipFusing=true})
 		else
-			if not S.selectedTargetUid then F.setStatus("Target未選択",Color3.fromRGB(255,200,100)); return end
-			local prompt,promptDist,promptPos=F.findTargetPrompt(pos,S.currentGrabRadius)
-			if prompt then
-				F.triggerPromptAtPosition(prompt,promptPos)
-				F.setStatus(("AutoGrab[Target]: Steal (%.1f studs)"):format(promptDist),Color3.fromRGB(255,150,200))
-			else
+			if not S.selectedTargetUid then
+				F.setStatus("Target未選択",Color3.fromRGB(255,200,100))
+				return
+			end
+			prompt,promptDist,promptPos=F.findTargetPrompt(pos,S.currentGrabRadius)
+			if not prompt then
 				F.setStatus("Targetが範囲外です",Color3.fromRGB(255,200,100))
+				return
 			end
 		end
+
+		if not prompt then return end
+
+		-- ★ 盗み開始: 状態ロック + 非同期で steal + 検知
+		S.lastStealTime = now
+		S.autoGrabStealActive = true
+
+		local modeText = S.grabMode=="All" and "All" or "Target"
+
+		task.spawn(function()
+			local ok, err = pcall(function()
+				local part = F.getPromptPart(prompt)
+				local beforeEnabled = prompt.Enabled
+				local beforePos = part and part.Position
+
+				S.autoGrabCurrentPrompt = prompt
+				S.autoGrabCurrentPart = part
+				S.autoGrabBeforeEnabled = beforeEnabled
+				S.autoGrabBeforePos = beforePos
+				S.autoGrabStealStartTime = os.clock()
+
+				F.triggerPromptAtPosition(prompt, promptPos)
+
+				F.setStatus(("AutoGrab[%s]: Steal (%.1f studs)"):format(modeText, promptDist),Color3.fromRGB(100,220,120))
+
+				-- ★ 盗み完了を検知するまでポーリング(タイムアウトまで)
+				local startTime = os.clock()
+				local detected = false
+				while os.clock() - startTime < CONST.AUTO_GRAB_STEAL_TIMEOUT do
+					if not S.autoGrabEnabled then break end
+					if S.autoGrabCurrentPrompt ~= prompt then break end
+					if F.detectStolen(prompt, part, beforeEnabled, beforePos) then
+						detected = true
+						break
+					end
+					RunService.Heartbeat:Wait()
+				end
+			end)
+			-- 状態リセット(成功/失敗問わず)
+			F.autoGrabClearState()
+			S.lastStealTime = os.clock()
+			if not ok then
+				warn("[Mrox] autoGrab task error: "..tostring(err))
+			end
+		end)
 	end)
 end
 
@@ -2120,6 +2195,9 @@ function F.setAutoGrab(enabled)
 	F.refreshToggles()
 	F.persistConfig()
 	if S.autoGrabConn then S.autoGrabConn:Disconnect(); S.autoGrabConn=nil end
+	if not enabled then
+		F.autoGrabClearState()
+	end
 	if enabled then
 		S.lastAutoGrabCheck=os.clock()
 		S.autoGrabConn=RunService.Heartbeat:Connect(function()
@@ -2128,6 +2206,7 @@ function F.setAutoGrab(enabled)
 			if S.surfaceForTool then return end
 			if S.bypassInProgress then return end
 			if S.autoStealAllEnabled or S.autoStealAllActive then return end
+			if S.autoGrabStealActive then return end  -- ★ 盗み中は次を撃たない
 			local now=os.clock()
 			if now-S.lastAutoGrabCheck>=CONST.AUTO_GRAB_INTERVAL then
 				S.lastAutoGrabCheck=now
@@ -2141,13 +2220,12 @@ function F.setAutoGrab(enabled)
 	end
 end
 
--- ★ Bypass Mode トグル
 function F.setBypassMode(enabled)
 	S.bypassModeEnabled=enabled
 	F.refreshToggles()
 	F.persistConfig()
 	if enabled then
-		F.setStatus("Bypass Mode ON (座標グリッチ)",Color3.fromRGB(255,100,180))
+		F.setStatus("Bypass Mode ON (地下グリッチ)",Color3.fromRGB(255,100,180))
 	else
 		F.setStatus("Bypass Mode OFF",Color3.fromRGB(180,180,190))
 	end
@@ -2285,10 +2363,7 @@ end
 function F.doInstantTeleport(char,root,targetPos)
 	local humanoid=char:FindFirstChildOfClass("Humanoid")
 	if humanoid then F.disableDangerStates(humanoid) end
-
-	-- ★ Bypass Mode: 座標グリッチ
 	F.doBypassGlitch(char, root)
-
 	local lookDir=Vector3.new(root.CFrame.LookVector.X,0,root.CFrame.LookVector.Z)
 	if lookDir.Magnitude<0.001 then lookDir=Vector3.new(0,0,-1) end
 	lookDir=lookDir.Unit
@@ -2317,13 +2392,10 @@ function F.doInstantTeleport(char,root,targetPos)
 	if humanoid then F.restoreStates(humanoid) end
 end
 
--- ★ doTweenTeleport: Bypass Mode + Y250弧
 function F.doTweenTeleport(char,root,targetPos,speed,onComplete)
 	local humanoid=char:FindFirstChildOfClass("Humanoid")
 	if not humanoid then return end
 	F.disableDangerStates(humanoid)
-
-	-- ★ Bypass Mode: 座標グリッチ
 	F.doBypassGlitch(char, root)
 
 	if S.invisibleEnabled then
@@ -2372,7 +2444,6 @@ function F.doTweenTeleport(char,root,targetPos,speed,onComplete)
 		return
 	end
 
-	-- ★ 非Invisible: Y=250 弧 tween
 	local startPos = root.Position
 	local totalLen = (targetPos - startPos).Magnitude
 	if totalLen < 0.01 then
@@ -2469,6 +2540,7 @@ function F.instantSteal()
 	local now=os.clock()
 	if now-S.lastTeleportTime<CONST.COOLDOWN then F.setStatus("クールダウン中...",Color3.fromRGB(255,200,100)); return end
 	if S.isTeleporting then F.setStatus("移動中です...",Color3.fromRGB(255,200,100)); return end
+	if S.bypassInProgress then F.setStatus("Auto Steal実行中...",Color3.fromRGB(255,200,100)); return end
 	F.setStatus("Insta Steal: 盗み実行中...",Color3.fromRGB(0,180,255))
 
 	local resolvedPos=F.resolveTargetPosition(tpTargetPos)
@@ -2522,6 +2594,7 @@ function F.forwardTeleport()
 	local now=os.clock()
 	if S.isTeleporting then F.setStatus("移動中です...",Color3.fromRGB(255,200,100)); return end
 	if now-S.lastTeleportTime<CONST.COOLDOWN then F.setStatus("クールダウン中...",Color3.fromRGB(255,200,100)); return end
+	if S.bypassInProgress then F.setStatus("Auto Steal実行中...",Color3.fromRGB(255,200,100)); return end
 	local char=player.Character
 	if not char then F.setStatus("キャラクターが見つかりません",Color3.fromRGB(255,100,100)); return end
 	local humanoid=char:FindFirstChildOfClass("Humanoid")
@@ -2681,7 +2754,6 @@ if UI.autoReturnBtn then
 		end)
 	end)
 end
--- ★ Bypass Mode ボタン
 if UI.bypassModeBtn then
 	UI.bypassModeBtn.MouseButton1Click:Connect(function()
 		pcall(function() F.setBypassMode(not S.bypassModeEnabled) end)
@@ -2754,6 +2826,7 @@ if UI.resetConfigBtn then
 			S.autoStealAllEnabled=false
 			S.autoStealAllActive=false
 			S.autoStealAllCancelled=true
+			F.autoGrabClearState()
 			S.noclipEnabled=false
 			S.infiniteJumpEnabled=false
 			S.noGravityEnabled=false
@@ -2938,6 +3011,7 @@ pcall(function()
 		S.lastValidGroundY=nil
 		S.autoStealAllEnabled=false
 		S.autoStealAllCancelled=true
+		F.autoGrabClearState()
 		if S.invisibleHeartbeatConn then S.invisibleHeartbeatConn:Disconnect(); S.invisibleHeartbeatConn=nil end
 		if S.invisibleJumpConn then S.invisibleJumpConn:Disconnect(); S.invisibleJumpConn=nil end
 		F.unloadInvisibleAnimations()
