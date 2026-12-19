@@ -41,7 +41,9 @@ local DEFAULT_CONFIG={
 	invisibleEnabled=false,autoGrabEnabled=false,optimizerEnabled=false,
 	unwalkEnabled=false,currentWalkSpeed=30,currentGrabRadius=20,
 	grabMode="All",selectedTargetUid=nil,
-	INSTANT_HOLD_TIME=0.05,AUTO_RETURN_DELAY=0.1
+	INSTANT_HOLD_TIME=0.05,AUTO_RETURN_DELAY=0.1,
+	lagSwitchEnabled=false,lagStrength=10,lagMethod="Instance",
+	semiTPWalkEnabled=false,semiTPWalkSpeed=50
 }
 
 local function loadConfig():{[string]:any}
@@ -188,7 +190,7 @@ local tabBarCorner=Instance.new("UICorner")
 tabBarCorner.CornerRadius=UDim.new(0,5)
 tabBarCorner.Parent=tabBar
 
-local TAB_NAMES={"Steal","Toggles","Performance"}
+local TAB_NAMES={"Steal","Toggles","Perf","Lagger"}
 local tabButtons:{[string]:TextButton}={}
 local tabPages:{[string]:Frame}={}
 
@@ -329,10 +331,11 @@ local WALKSPEED_MAX=120
 local GRAB_RADIUS_MIN=5
 local GRAB_RADIUS_MAX=100
 local FORWARD_TP_DISTANCE=30
+local LAG_STRENGTH_MIN=1
+local LAG_STRENGTH_MAX=50
+local TP_WALK_SPEED_MIN=10
+local TP_WALK_SPEED_MAX=200
 
--- ============================================================
--- Steal ページ
--- ============================================================
 local stealPage=tabPages["Steal"]
 local modeLabel=Instance.new("TextLabel")
 modeLabel.Size=UDim2.new(0,32,0,22)
@@ -357,17 +360,12 @@ instantBtn.ZIndex=6
 
 local autoReturnBtn=makeButton(stealPage,"Auto Return: OFF",0,28,BW,BH,BTN_OFF_COLOR)
 autoReturnBtn.ZIndex=5
-
--- ★ Bypass Mode ボタン追加
 local bypassModeBtn=makeButton(stealPage,"Bypass Mode: OFF",0,28+BH+GAP,BW,BH,BTN_OFF_COLOR)
 bypassModeBtn.ZIndex=5
 
 local tweenSliderY=28+(BH+GAP)*2+8
 local tweenSlider=makeSlider(stealPage,tweenSliderY,("Tween Speed: %d"):format(SAVED_CONFIG.currentSpeed or 200),SAVED_CONFIG.currentSpeed or 200)
 
--- ============================================================
--- Toggles ページ
--- ============================================================
 local togglePage=tabPages["Toggles"]
 local TOGGLE_TOP=2
 local TOGGLE_STEP=BH+GAP
@@ -386,10 +384,7 @@ local bottomButtonsY=grabRadiusSliderY+SLIDER_BLOCK_H+6
 local openGrabWindowBtn=makeButton(togglePage,"Open Grab Window",0,bottomButtonsY,BW,BH,BTN_OFF_COLOR)
 local resetConfigBtn=makeButton(togglePage,"Reset Config",0,bottomButtonsY+BH+GAP,BW,BH,BTN_OFF_COLOR)
 
--- ============================================================
--- Performance ページ
--- ============================================================
-local perfPage=tabPages["Performance"]
+local perfPage=tabPages["Perf"]
 local PERF_TOP=2
 local PERF_STEP=BH+GAP
 local optimizerBtn=makeButton(perfPage,"Optimizer: OFF",0,PERF_TOP+PERF_STEP*0,BW,BH,BTN_OFF_COLOR)
@@ -409,9 +404,35 @@ perfNote.Active=false
 perfNote.ZIndex=5
 perfNote.Parent=perfPage
 
--- ============================================================
--- Grab ウィンドウ
--- ============================================================
+-- ★ Lagger ページ
+local lagPage=tabPages["Lagger"]
+local LAG_TOP=2
+local LAG_STEP=BH+GAP
+local lagSwitchBtn=makeButton(lagPage,"Lag Switch: OFF",0,LAG_TOP+LAG_STEP*0,BW,BH,BTN_OFF_COLOR)
+local semiTPWalkBtn=makeButton(lagPage,"Semi TP Walk: OFF",0,LAG_TOP+LAG_STEP*1,BW,BH,BTN_OFF_COLOR)
+local lagMethodBtn=makeButton(lagPage,"Lag Method: Instance",0,LAG_TOP+LAG_STEP*2,BW,BH,BTN_OFF_COLOR)
+
+local lagStrengthSliderY=LAG_TOP+LAG_STEP*3+8
+local lagStrengthSlider=makeSlider(lagPage,lagStrengthSliderY,("Lag Strength: %d"):format(SAVED_CONFIG.lagStrength or 10),SAVED_CONFIG.lagStrength or 10)
+
+local tpWalkSpeedSliderY=lagStrengthSliderY+SLIDER_BLOCK_H+SLIDER_GAP
+local tpWalkSpeedSlider=makeSlider(lagPage,tpWalkSpeedSliderY,("TP Walk Speed: %d"):format(SAVED_CONFIG.semiTPWalkSpeed or 50),SAVED_CONFIG.semiTPWalkSpeed or 50)
+
+local lagNote=Instance.new("TextLabel")
+lagNote.Size=UDim2.new(1,0,0,40)
+lagNote.Position=UDim2.new(0,0,0,tpWalkSpeedSliderY+SLIDER_BLOCK_H+6)
+lagNote.BackgroundTransparency=1
+lagNote.Text="Lag Switch: 意図的に重くする\nSemi TP Walk: 高速移動(WalkSpeed=0)"
+lagNote.TextColor3=Color3.fromRGB(150,150,160)
+lagNote.Font=Enum.Font.Gotham
+lagNote.TextSize=FS_SMALL
+lagNote.TextWrapped=true
+lagNote.TextXAlignment=Enum.TextXAlignment.Left
+lagNote.TextYAlignment=Enum.TextYAlignment.Top
+lagNote.Active=false
+lagNote.ZIndex=5
+lagNote.Parent=lagPage
+
 local grabWindow=Instance.new("Frame")
 grabWindow.Size=UDim2.new(0,230,0,320)
 grabWindow.Position=UDim2.new(0.5,-350,0.5,-160)
@@ -538,9 +559,6 @@ listPadding.Parent=targetListFrame
 
 targetListFrame.AutomaticCanvasSize=Enum.AutomaticSize.Y
 
--- ============================================================
--- Movement パネル (4ボタン)
--- ============================================================
 local MOVEMENT_BTN_W=130
 local MOVEMENT_BTN_H=28
 local MOVEMENT_PAD=6
@@ -649,6 +667,7 @@ M.grabCloseBtn=grabCloseBtn
 M.stealPage=stealPage
 M.togglePage=togglePage
 M.perfPage=perfPage
+M.lagPage=lagPage
 M.tweenBtn=tweenBtn
 M.instantBtn=instantBtn
 M.teleportBtn=teleportBtn
@@ -664,6 +683,9 @@ M.invisibleBtn=invisibleBtn
 M.autoGrabBtn=autoGrabBtn
 M.optimizerBtn=optimizerBtn
 M.unwalkBtn=unwalkBtn
+M.lagSwitchBtn=lagSwitchBtn
+M.semiTPWalkBtn=semiTPWalkBtn
+M.lagMethodBtn=lagMethodBtn
 M.openGrabWindowBtn=openGrabWindowBtn
 M.resetConfigBtn=resetConfigBtn
 M.grabModeAllBtn=grabModeAllBtn
@@ -673,6 +695,8 @@ M.clearTargetBtn=clearTargetBtn
 M.tweenSlider=tweenSlider
 M.wsSlider=wsSlider
 M.grabRadiusSlider=grabRadiusSlider
+M.lagStrengthSlider=lagStrengthSlider
+M.tpWalkSpeedSlider=tpWalkSpeedSlider
 M.statusLabel=statusLabel
 M.targetDisplayLabel=targetDisplayLabel
 M.targetListFrame=targetListFrame
@@ -685,3 +709,7 @@ M.WALKSPEED_MAX=WALKSPEED_MAX
 M.GRAB_RADIUS_MIN=GRAB_RADIUS_MIN
 M.GRAB_RADIUS_MAX=GRAB_RADIUS_MAX
 M.FORWARD_TP_DISTANCE=FORWARD_TP_DISTANCE
+M.LAG_STRENGTH_MIN=LAG_STRENGTH_MIN
+M.LAG_STRENGTH_MAX=LAG_STRENGTH_MAX
+M.TP_WALK_SPEED_MIN=TP_WALK_SPEED_MIN
+M.TP_WALK_SPEED_MAX=TP_WALK_SPEED_MAX
