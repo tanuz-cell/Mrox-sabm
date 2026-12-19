@@ -44,6 +44,18 @@ local FORWARD_TP_DISTANCE=M.FORWARD_TP_DISTANCE
 local FS=M.FS
 local FS_SMALL=M.FS_SMALL
 
+-- ★ プレイヤー参加時刻の追跡
+local playerJoinTimes = {}
+for _, p in ipairs(Players:GetPlayers()) do
+	playerJoinTimes[p] = -1e9
+end
+Players.PlayerAdded:Connect(function(p)
+	playerJoinTimes[p] = os.clock()
+end)
+Players.PlayerRemoving:Connect(function(p)
+	playerJoinTimes[p] = nil
+end)
+
 local S={
 	noclipEnabled=SAVED.noclipEnabled or false,
 	infiniteJumpEnabled=SAVED.infiniteJumpEnabled or false,
@@ -54,7 +66,6 @@ local S={
 	optimizerLevel=0,
 	unwalkEnabled=SAVED.unwalkEnabled or false,
 	autoReturnEnabled=SAVED.autoReturnEnabled or false,
-	-- ★ Auto Steal All
 	autoStealAllEnabled=SAVED.autoStealAllEnabled or false,
 	autoStealAllActive=false,
 	autoStealAllCancelled=false,
@@ -80,7 +91,6 @@ local S={
 	optParked={texture={},animation={},effects={},motion={},everything={}},
 	optAnimators={}, optAnimConn=nil, optDescConn=nil, optLightingConn=nil,
 	optTerrainColors=nil, optSavedQuality=nil,
-	-- Invisible
 	invisibleDepth=15,
 	invisibleVirtualPos=nil,
 	invisibleVirtualVelY=0,
@@ -102,17 +112,13 @@ local S={
 	invisibleSurfacePos=nil,
 	invisibleSavedWalkSpeed=nil,
 	invisibleSavedMaxHealth=nil,
-	-- Tool対応
 	surfaceForTool=false,
 	_wasSurfaceForTool=false,
 	toolHookConn=nil,
 	toolHookPlayerConn=nil,
-	-- WalkSpeed
 	walkSpeedConn=nil,
-	-- キャッシュ
 	_firePromptFn=nil,
 	_firePromptChecked=false,
-	-- 地面フォールバック
 	lastValidGroundY=nil,
 }
 
@@ -137,6 +143,11 @@ local CONST={
 	VIRTUAL_MIN_Y=-200,
 	AUTO_STEAL_MAX_RADIUS=999999,
 	AUTO_STEAL_CYCLE_WAIT=0.15,
+	-- ★ 新規フィルタ用
+	RECENT_PLAYER_THRESHOLD=35,
+	FUSING_TRANSPARENCY_MIN=0.1,
+	FUSING_TRANSPARENCY_MAX=0.95,
+	DETECTION_TIMEOUT=0.5,
 }
 
 local F={}
@@ -265,13 +276,110 @@ function F.refreshToggles()
 	F.updateToggle(UI.autoGrabBtn,"Auto Grab",S.autoGrabEnabled)
 	F.updateToggle(UI.unwalkBtn,"UnWalk",S.unwalkEnabled)
 	F.updateToggle(UI.autoReturnBtn,"Auto Return",S.autoReturnEnabled)
-	-- ★ Auto Steal All ボタン(アクティブ or 有効でON表示)
 	if UI.autoStealAllBtn then
 		local show = S.autoStealAllEnabled or S.autoStealAllActive
 		UI.autoStealAllBtn.Text = "Auto Steal All"..(show and ": ON" or ": OFF")
 		UI.autoStealAllBtn.BackgroundColor3 = show and BTN_ON or BTN_OFF
 	end
 	F.updateOptimizerButton()
+end
+
+-- ============================================================
+-- ★ 新規: プレイヤー/ブレインロット フィルタ
+-- ============================================================
+function F.isPlayerRecentlyJoined(p)
+	if not p then return false end
+	local joinTime = playerJoinTimes[p]
+	if not joinTime then return false end
+	if joinTime < 0 then return false end
+	return (os.clock() - joinTime) < CONST.RECENT_PLAYER_THRESHOLD
+end
+
+function F.findPlotAncestor(inst)
+	local current = inst
+	while current and current ~= workspace do
+		if current:IsA("Model") and current:FindFirstChild("PlotSign", true) then
+			return current
+		end
+		current = current.Parent
+	end
+	return nil
+end
+
+function F.getPlotOwner(plot)
+	if not plot then return nil end
+	for _, attrName in ipairs({"UserId","OwnerUserId","Owner","PlayerId","PlayerName","OwnerName"}) do
+		local val = plot:GetAttribute(attrName)
+		if type(val)=="number" then
+			local p = Players:GetPlayerByUserId(val)
+			if p then return p end
+		elseif type(val)=="string" then
+			local p = Players:FindFirstChild(val)
+			if p and p:IsA("Player") then return p end
+		end
+	end
+	for _, p in ipairs(Players:GetPlayers()) do
+		if plot.Name:find(p.Name,1,true) then return p end
+		if p.DisplayName~="" and plot.Name:find(p.DisplayName,1,true) then return p end
+	end
+	for _, desc in ipairs(plot:GetDescendants()) do
+		if desc:IsA("TextLabel") and desc.Text~="" then
+			for _, p in ipairs(Players:GetPlayers()) do
+				if desc.Text:find(p.Name,1,true) then return p end
+				if p.DisplayName~="" and desc.Text:find(p.DisplayName,1,true) then return p end
+			end
+		end
+	end
+	return nil
+end
+
+function F.getBrainrotModel(prompt, part)
+	if not part then return nil end
+	local model = part:FindFirstAncestorOfClass("Model")
+	if model and model:FindFirstChild("PlotSign", true) then
+		return part
+	end
+	return model or part
+end
+
+function F.isBrainrotFusing(prompt, part)
+	if not part then return false end
+	local model = F.getBrainrotModel(prompt, part)
+	if not model then return false end
+	
+	local fusingKeywords = {"in fuse","fusing","in machine"}
+	
+	-- テキストチェック
+	for _, desc in ipairs(model:GetDescendants()) do
+		if desc:IsA("TextLabel") and desc.Text~="" then
+			local lower = desc.Text:lower()
+			for _, kw in ipairs(fusingKeywords) do
+				if lower:find(kw,1,true) then return true end
+			end
+		end
+		if desc:IsA("BillboardGui") then
+			for _, child in ipairs(desc:GetDescendants()) do
+				if child:IsA("TextLabel") and child.Text~="" then
+					local lower = child.Text:lower()
+					for _, kw in ipairs(fusingKeywords) do
+						if lower:find(kw,1,true) then return true end
+					end
+				end
+			end
+		end
+	end
+	
+	-- 半透明チェック
+	for _, desc in ipairs(model:GetDescendants()) do
+		if desc:IsA("BasePart") then
+			local t = desc.Transparency
+			if t > CONST.FUSING_TRANSPARENCY_MIN and t < CONST.FUSING_TRANSPARENCY_MAX then
+				return true
+			end
+		end
+	end
+	
+	return false
 end
 
 -- ============================================================
@@ -347,7 +455,7 @@ function F.setupDrag(frame,handle,getTargetFrame)
 end
 
 -- ============================================================
--- Optimizer (元と同じ)
+-- Optimizer
 -- ============================================================
 local WHITE=Color3.new(1,1,1)
 function F.optSet(f,inst,prop,val)
@@ -1599,16 +1707,47 @@ function F.triggerPromptAtPosition(prompt, surfacePos)
 	S.invisibleSuspend=false
 end
 
--- ★★ Bypass/TP steal cycle(キャンセルチェック付き)
-function F.bypassTeleportAndSteal(prompt, promptPos)
-	if not prompt or not prompt.Parent then return end
-	if not promptPos then return end
-	if S.bypassInProgress then return end
+-- ★ steal成功検知
+function F.detectStolen(prompt, part, beforeEnabled, beforePos)
+	if not prompt then return true end
+	if not prompt.Parent then return true end
+	if not prompt:IsDescendantOf(workspace) then return true end
+	if beforeEnabled and not prompt.Enabled then return true end
+	if part then
+		if not part.Parent then return true end
+		if beforePos then
+			local moved = (part.Position - beforePos).Magnitude
+			if moved > 5 then return true end
+		end
+	end
+	return false
+end
+
+-- ★★ Bypass/TP steal cycle - 成功可否を返す
+function F.bypassTeleportAndSteal(prompt, promptPos, successReturnPos)
+	if not prompt or not prompt.Parent then return false end
+	if not promptPos then return false end
+	if S.bypassInProgress then return false end
 	S.bypassInProgress = true
+
+	local stealSuccess = false
 
 	local ok, err = pcall(function()
 		if S.invisibleEnabled then
+			local part = F.getPromptPart(prompt)
+			local beforeEnabled = prompt.Enabled
+			local beforePos = part and part.Position
 			F.triggerPromptAtPosition(prompt, promptPos)
+			-- 検知ポーリング
+			local detStart = os.clock()
+			while os.clock() - detStart < CONST.DETECTION_TIMEOUT do
+				if S.autoStealAllCancelled then break end
+				if F.detectStolen(prompt, part, beforeEnabled, beforePos) then
+					stealSuccess = true
+					break
+				end
+				RunService.Heartbeat:Wait()
+			end
 			return
 		end
 
@@ -1621,14 +1760,19 @@ function F.bypassTeleportAndSteal(prompt, promptPos)
 		local originCF = root.CFrame
 		local resolvedTarget = F.resolveTargetPosition(promptPos)
 
+		-- 検知用のbefore状態
+		local part = F.getPromptPart(prompt)
+		local beforeEnabled = prompt.Enabled
+		local beforePos = part and part.Position
+
 		F.disableDangerStates(humanoid)
 
-		-- TP to target
+		-- ターゲットへTP
 		root.CFrame = CFrame.new(resolvedTarget)
 		root.AssemblyLinearVelocity = Vector3.zero
 		root.AssemblyAngularVelocity = Vector3.zero
 
-		-- Replication wait with cancel check
+		-- レプリケーション待ち(キャンセルチェック付き)
 		local cancelDetected = false
 		local startTime = os.clock()
 		while os.clock() - startTime < CONST.SURFACE_REPLICATION_WAIT do
@@ -1638,15 +1782,30 @@ function F.bypassTeleportAndSteal(prompt, promptPos)
 			RunService.Heartbeat:Wait()
 		end
 
-		-- Fire prompt only if not cancelled
+		-- プロンプト発火 + 盗み検知
 		if not cancelDetected and humanoid.Health > 0 and player.Character == char then
 			pcall(function() F.triggerPrompt(prompt) end)
-			task.wait(CONST.SURFACE_TRIGGER_HOLD)
+			-- 検知ポーリング
+			local detStart = os.clock()
+			while os.clock() - detStart < CONST.DETECTION_TIMEOUT do
+				if S.autoStealAllCancelled then break end
+				if player.Character ~= char then break end
+				if humanoid.Health <= 0 then break end
+				if F.detectStolen(prompt, part, beforeEnabled, beforePos) then
+					stealSuccess = true
+					break
+				end
+				RunService.Heartbeat:Wait()
+			end
 		end
 
-		-- Return to origin
+		-- 帰還先決定: 成功 + successReturnPos 指定なら成功先、それ以外は元位置
 		if player.Character == char and root.Parent then
-			root.CFrame = originCF
+			if stealSuccess and successReturnPos then
+				root.CFrame = CFrame.new(successReturnPos)
+			else
+				root.CFrame = originCF
+			end
 			root.AssemblyLinearVelocity = Vector3.zero
 			root.AssemblyAngularVelocity = Vector3.zero
 		end
@@ -1659,6 +1818,8 @@ function F.bypassTeleportAndSteal(prompt, promptPos)
 	end
 	S.bypassInProgress = false
 	S.lastStealTime = os.clock()
+
+	return stealSuccess
 end
 
 function F.isOwnPlot(plot):boolean
@@ -1757,14 +1918,38 @@ function F.getAllStealPrompts()
 	return list
 end
 
-function F.findClosestPrompt(pos,radius)
+-- ★★ findClosestPrompt - フィルタ対応版
+function F.findClosestPrompt(pos, radius, opts)
+	opts = opts or {}
+	local skipFusing = opts.skipFusing or false
+	local skipRecentPlayers = opts.skipRecentPlayers or false
 	local closest=nil
 	local closestDist=radius
 	local closestPos=nil
 	for _,item in ipairs(F.getAllStealPrompts()) do
 		local d=(item.pos-pos).Magnitude
 		if d<closestDist then
-			closestDist=d; closest=item.prompt; closestPos=item.pos
+			local skip = false
+			if skipFusing or skipRecentPlayers then
+				local part = F.getPromptPart(item.prompt)
+				if part then
+					if skipFusing and F.isBrainrotFusing(item.prompt, part) then
+						skip = true
+					end
+					if not skip and skipRecentPlayers then
+						local plot = F.findPlotAncestor(part)
+						if plot then
+							local owner = F.getPlotOwner(plot)
+							if owner and F.isPlayerRecentlyJoined(owner) then
+								skip = true
+							end
+						end
+					end
+				end
+			end
+			if not skip then
+				closestDist=d; closest=item.prompt; closestPos=item.pos
+			end
 		end
 	end
 	return closest,closestDist,closestPos
@@ -1783,7 +1968,7 @@ function F.findTargetPrompt(pos,radius)
 end
 
 -- ============================================================
--- ★★ Auto Steal All (bypass機能 + insta steal位置へ移動して継続)
+-- ★★ Auto Steal All
 -- ============================================================
 function F.autoStealAllStart()
 	if S.autoStealAllActive then return end
@@ -1815,6 +2000,7 @@ function F.autoStealAllLoop()
 
 	local anchorPos = F.getEffectivePosition()
 	local firstStealDone = false
+	local attemptsWithoutSuccess = 0
 
 	while S.autoStealAllEnabled and not S.autoStealAllCancelled do
 		local char = player.Character
@@ -1824,35 +2010,42 @@ function F.autoStealAllLoop()
 		if not char or not root or not humanoid then
 			task.wait(0.3)
 		else
-			-- Find nearest brainrot from current anchor (unlimited radius)
-			local prompt, dist, promptPos = F.findClosestPrompt(anchorPos, CONST.AUTO_STEAL_MAX_RADIUS)
+			-- ★ フィルタ適用: fusing除外 + 35秒未満プレイヤー除外
+			local prompt, dist, promptPos = F.findClosestPrompt(anchorPos, CONST.AUTO_STEAL_MAX_RADIUS, {
+				skipFusing = true,
+				skipRecentPlayers = true,
+			})
 
 			if prompt then
-				F.bypassTeleportAndSteal(prompt, promptPos)
+				-- ★ 初回stealの成功時のみ respawnTPPosition へTP する成功先を渡す
+				local successReturnPos = nil
+				if not firstStealDone and S.respawnTPPosition then
+					successReturnPos = S.respawnTPPosition
+				end
+
+				local stolen = F.bypassTeleportAndSteal(prompt, promptPos, successReturnPos)
 
 				if S.autoStealAllCancelled then break end
 
-				-- ★ 初回steal完了後: insta steal位置へ移動して anchor を更新
-				if not firstStealDone then
-					firstStealDone = true
-					if S.respawnTPPosition then
-						anchorPos = S.respawnTPPosition
-						local c = player.Character
-						if c then
-							local r = c:FindFirstChild("HumanoidRootPart")
-							if r then
-								r.CFrame = CFrame.new(anchorPos)
-								r.AssemblyLinearVelocity = Vector3.zero
-								r.AssemblyAngularVelocity = Vector3.zero
-							end
+				if stolen then
+					attemptsWithoutSuccess = 0
+					if not firstStealDone then
+						firstStealDone = true
+						if S.respawnTPPosition then
+							anchorPos = S.respawnTPPosition
+							F.setStatus("Auto Steal All: insta steal位置で継続",Color3.fromRGB(255,100,180))
 						end
-						F.setStatus("Auto Steal All: insta steal位置で継続",Color3.fromRGB(255,100,180))
+					end
+				else
+					attemptsWithoutSuccess = attemptsWithoutSuccess + 1
+					if attemptsWithoutSuccess >= 5 then
+						-- 5回連続失敗で一旦あきらめて位置リセット(アンカー更新なし)
+						attemptsWithoutSuccess = 0
 					end
 				end
 
 				task.wait(CONST.AUTO_STEAL_CYCLE_WAIT)
 			else
-				-- No targets, wait and retry
 				task.wait(0.5)
 			end
 		end
@@ -1875,11 +2068,11 @@ function F.setAutoStealAll(enabled)
 end
 
 -- ============================================================
--- Auto Grab(通常時: 半径内のstealプロンプトを押す)
+-- Auto Grab
 -- ============================================================
 function F.runAutoGrab()
 	pcall(function()
-		if S.autoStealAllEnabled or S.autoStealAllActive then return end  -- ★ Auto Steal All中は実行しない
+		if S.autoStealAllEnabled or S.autoStealAllActive then return end
 		local now=os.clock()
 		if now-S.lastStealTime<CONST.STEAL_COOLDOWN then return end
 		if S.bypassInProgress then return end
@@ -1888,7 +2081,7 @@ function F.runAutoGrab()
 		local pos=F.getEffectivePosition()
 
 		if S.grabMode=="All" then
-			local prompt,promptDist,promptPos=F.findClosestPrompt(pos,S.currentGrabRadius)
+			local prompt,promptDist,promptPos=F.findClosestPrompt(pos,S.currentGrabRadius,{skipFusing=true})
 			if prompt then
 				F.triggerPromptAtPosition(prompt,promptPos)
 				F.setStatus(("AutoGrab[All]: Steal (%.1f studs)"):format(promptDist),Color3.fromRGB(100,220,120))
@@ -2453,8 +2646,6 @@ if UI.autoReturnBtn then
 		end)
 	end)
 end
-
--- ★ Auto Steal All ボタン(Movement パネル)
 if UI.autoStealAllBtn then
 	UI.autoStealAllBtn.MouseButton1Click:Connect(function()
 		pcall(function()
@@ -2466,7 +2657,6 @@ if UI.autoStealAllBtn then
 		end)
 	end)
 end
-
 if UI.noclipBtn then
 	UI.noclipBtn.MouseButton1Click:Connect(function()
 		pcall(function()
@@ -2704,7 +2894,6 @@ pcall(function()
 		S._wasSurfaceForTool=false
 		S.bypassInProgress=false
 		S.lastValidGroundY=nil
-		-- Auto Steal All: キャンセル(新キャラでは再開しない、ユーザーが再ONで再開)
 		S.autoStealAllEnabled=false
 		S.autoStealAllCancelled=true
 		if S.invisibleHeartbeatConn then S.invisibleHeartbeatConn:Disconnect(); S.invisibleHeartbeatConn=nil end
